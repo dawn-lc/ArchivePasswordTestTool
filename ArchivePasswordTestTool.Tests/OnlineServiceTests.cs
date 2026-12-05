@@ -24,6 +24,28 @@ public sealed class OnlineServiceTests(TestDataFixture fx)
         return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
     }
 
+    /// <summary>
+    /// 模拟服务端行为：从请求体里的 base64 材料重算 id。
+    /// 与客户端用的是同一份 <see cref="ProofCanonical"/>——真实服务端也必须如此，
+    /// 两份实现只要差一个字节，id 就永远对不上。
+    /// </summary>
+    private static string RecomputeIdFromBody(string body)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        var root = document.RootElement;
+
+        int format = root.GetProperty("format").GetInt32();
+        string header = root.GetProperty("header").GetString() ?? string.Empty;
+        string sample = root.TryGetProperty("sample", out var sampleElement)
+            ? sampleElement.GetString() ?? string.Empty
+            : string.Empty;
+
+        return Proof.ProofCanonical.ComputeId(
+            (Proof.ProofFormat)format,
+            Convert.FromBase64String(header),
+            Convert.FromBase64String(sample));
+    }
+
     /// <summary> Fake 服务端：GET 返回共享密码（null → 404 无记录），POST 记录请求体。
     /// <paramref name="reportStatus"/> 决定回传响应码（非 2xx 触发客户端失败提示，用于正向对照测试）。
     /// 返回 (端口, 请求数, 抓到的 POST 请求体, 抓到的 User-Agent, 停止) </summary>
@@ -96,17 +118,23 @@ public sealed class OnlineServiceTests(TestDataFixture fx)
                     else
                     {
                         using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
+                        string body = reader.ReadToEnd();
                         lock (capturedBodies)
                         {
-                            capturedBodies.Add(reader.ReadToEnd());
+                            capturedBodies.Add(body);
                         }
 
                         context.Response.StatusCode = reportStatus;
                         if (reportStatus == (int)HttpStatusCode.OK)
                         {
+                            // 模拟服务端：从材料重算 id 并回显（这正是真实服务端该做的事）。
+                            // 客户端拿它与本地值比对，不一致就告警
+                            string echoId = RecomputeIdFromBody(body);
+                            var json = "{\"id\":" + System.Text.Json.JsonSerializer.Serialize(echoId) + "}";
+                            var buffer = Encoding.UTF8.GetBytes(json);
                             context.Response.ContentType = "application/json";
-                            context.Response.ContentLength64 = 2;
-                            context.Response.OutputStream.Write("{}"u8.ToArray());
+                            context.Response.ContentLength64 = buffer.Length;
+                            context.Response.OutputStream.Write(buffer);
                         }
                         else
                         {
@@ -173,15 +201,20 @@ public sealed class OnlineServiceTests(TestDataFixture fx)
                 // 写死少数几种语言会在其它 UI 语言下漏检（曾经的实现只查中文+英文，
                 // 在日/法/俄系统上这条断言等于失效，失败被 2xx 之外的错误静默吞掉）。
                 AssertNoLocalizedText(output, "OnlineReportFailed");
-
-                var expectedHash = ComputeHashHex(fx.Archive("Secret.7z"));
+                AssertNoLocalizedText(output, "OnlineIdMismatch");
 
                 // GET 1 次（查询），POST 1 次（回传）
                 Assert.Equal(2, requestCount());
 
                 var body = Assert.Single(capturedBodies());
                 Assert.Contains(TestDataFixture.CorrectPassword, body);
-                Assert.Contains(expectedHash, body);
+
+                // 新契约：请求里没有哈希，只有材料 + 密码 + PoW + 本地结果
+                Assert.DoesNotContain(ComputeHashHex(fx.Archive("Secret.7z")), body);
+                Assert.Contains("\"format\":", body);
+                Assert.Contains("\"header\":", body);
+                Assert.Contains("\"pow\":", body);
+                Assert.Contains("\"result\":\"ok\"", body);
 
                 // 查询与回传都必须带统一版本标识：HttpTransport 是唯一装配点，
                 // 任何绕过工厂自建 HttpClient 的写法都会在这里暴露（历史上 OnlineService 就漏了 UA）
@@ -223,6 +256,35 @@ public sealed class OnlineServiceTests(TestDataFixture fx)
         {
             stop();
         }
+    }
+
+    /// <summary>
+    /// 默认配置（不传 <c>-Api</c>、用占位地址）必须**完全静默**：在线共享尚未上线，
+    /// 每次运行都提示一遍「未配置」只会变成噪声，而用户在那条提示上无从处置。
+    /// <para>
+    /// 这条同时锁住实现细节：只要 <c>DefaultServiceUrl</c> 仍是占位地址，就必须走静默分支；
+    /// 将来服务真正上线、默认值被改成真实地址时，本用例会因「不再静默」而失败——
+    /// 那时应当把它改成「默认就查得到」的用例，而不是放宽断言。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void DefaultConfigurationIsSilentAboutOnlineService()
+    {
+        var (exitCode, output) = RunWithApi(
+            $"-D \"{fx.Dict("DictOK.txt")}\" -F \"{fx.Archive("Secret.7z")}\"");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(TestDataFixture.CorrectPassword, output);
+
+        // 原「未配置」提示的独有特征（配置指引）。提示已删除，但这两条留给将来：
+        // 任何形式的「请配置 -Api」或「改 DefaultServiceUrl」都不该出现在默认运行的输出里
+        Assert.DoesNotContain("DefaultServiceUrl", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("-Api", output, StringComparison.Ordinal);
+
+        // 其它在线提示同样不该出现：该归档材料齐全，只是没配置服务
+        AssertNoLocalizedText(output, "OnlineMaterialUnavailable");
+        AssertNoLocalizedText(output, "OnlineReportFailed");
+        AssertNoLocalizedText(output, "OnlineIdMismatch");
     }
 
     /// <summary>

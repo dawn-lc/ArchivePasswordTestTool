@@ -358,8 +358,11 @@
   <data name="OnlineReportFailed" xml:space="preserve">
     <value>Сбой отправки пароля: {0}</value>
   </data>
-  <data name="OnlineNotConfigured" xml:space="preserve">
-    <value>Онлайн-сервис ещё не настроен (измените OnlineService.DefaultServiceUrl или укажите -Api).</value>
+  <data name="OnlineMaterialUnavailable" xml:space="preserve">
+    <value>Этот архив не даёт проверяемого материала для онлайн-обмена; пропущено.</value>
+  </data>
+  <data name="OnlineIdMismatch" xml:space="preserve">
+    <value>Онлайн-сервис вычислил другой id ({0}); нормализация клиента и сервера может различаться.</value>
   </data>
   <data name="InteractiveDictionaryPrompt" xml:space="preserve">
     <value>[bold cyan]Перетащите словарь паролей в это окно.[/]

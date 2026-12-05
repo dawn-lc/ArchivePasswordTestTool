@@ -358,8 +358,11 @@
   <data name="OnlineReportFailed" xml:space="preserve">
     <value>密码回传失败：{0}</value>
   </data>
-  <data name="OnlineNotConfigured" xml:space="preserve">
-    <value>在线服务地址尚未配置（修改 OnlineService.DefaultServiceUrl 或使用 -Api 指定）。</value>
+  <data name="OnlineMaterialUnavailable" xml:space="preserve">
+    <value>该压缩包无法提供可验证的材料，已跳过在线共享。</value>
+  </data>
+  <data name="OnlineIdMismatch" xml:space="preserve">
+    <value>服务端算出的 id（{0}）与本地不一致，两端规范化实现可能已漂移。</value>
   </data>
   <data name="InteractiveDictionaryPrompt" xml:space="preserve">
     <value>[bold cyan]请将“密码本”拖入本窗口！[/]

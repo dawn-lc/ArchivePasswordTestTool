@@ -1,8 +1,25 @@
 using System.Buffers.Binary;
 using System.Text;
+using ArchivePasswordTestTool.Proof;
 
 namespace ArchivePasswordTestTool
 {
+    /// <summary>7z 的在线共享材料：完整的 <c>header</c> 字节，以及 <c>sample</c> 在文件中的区间</summary>
+    internal sealed class SevenZipProofLayout
+    {
+        /// <summary>32 字节起始头 ‖ 明文头（或编码头 ‖ 它的打包流）</summary>
+        public required byte[] Header { get; init; }
+
+        /// <summary><c>sample</c> 起点；-1 表示不使用 <c>sample</c>（编码头形态）</summary>
+        public required long SampleOffset { get; init; }
+
+        /// <summary><c>sample</c> 源流长度</summary>
+        public required long SampleSize { get; init; }
+
+        /// <summary>是否需要取 <c>sample</c></summary>
+        public bool HasSample => SampleOffset >= 0;
+    }
+
     /// <summary>
     /// 7z 归档头里「存储模式快速判错」需要的字段。
     /// 只保留单文件夹 / 单打包流 / 单文件的情形，其余结构在解析阶段就被拒绝。
@@ -75,6 +92,9 @@ namespace ArchivePasswordTestTool
         private const byte KEmptyStream = 0x0E;
         private const byte KName = 0x11;
 
+        /// <summary>编码头：真正的内容在另一条打包流里（可能被 LZMA 压缩或 AES 加密）</summary>
+        private const byte KEncodedHeader = 0x17;
+
         /// <summary>
         /// 读出快速判错所需的布局；结构不受支持或读取失败时返回 <see langword="null"/>。
         /// </summary>
@@ -138,6 +158,295 @@ namespace ArchivePasswordTestTool
             }
 
             return Parse(header, signatureOffset);
+        }
+
+        /// <summary>
+        /// 读出在线共享所需的 7z 材料（<c>docs/ONLINE-SHARE-PROOF.md</c> §3.2）。
+        /// <para>
+        /// 三种形态分开处理，因为「密码到底在哪里被用到」不同：
+        /// <b>明文头</b>（单文件，或多文件配 <c>-mhc=off</c>）：AES 在数据 folder 里，
+        /// 材料是「起始头 ‖ 明文头」加数据流的一部分；
+        /// <b>只有 LZMA1 的编码头</b>（多文件默认形态）：头被压缩但未加密，先展开再按明文头走；
+        /// <b>含 AES 的编码头</b>（<c>-mhe</c>）：头是密文且只能在有密码后解开，
+        /// 所以材料就是「起始头 ‖ 编码头 ‖ 它的打包流」。
+        /// </para>
+        /// <para>
+        /// 多 folder（非固实）时取<b>第一个链首是 AES 的 folder</b>：7z 一个归档只有一个密码，
+        /// 所以任一加密 folder 都能验证它；取第一个能保证同一归档总是得到同一串材料。
+        /// </para>
+        /// </summary>
+        public static SevenZipProofLayout? TryReadProofMaterial(Stream stream, long signatureOffset)
+        {
+            if (signatureOffset < 0 || stream.Length < signatureOffset + SignatureSize)
+            {
+                return null;
+            }
+
+            byte[] signature = new byte[SignatureSize];
+            stream.Position = signatureOffset;
+            if (!TryReadExactly(stream, signature) || !signature.AsSpan(0, Signature.Length).SequenceEqual(Signature))
+            {
+                return null;
+            }
+
+            ulong nextHeaderOffset = BinaryPrimitives.ReadUInt64LittleEndian(signature.AsSpan(12));
+            ulong nextHeaderSize = BinaryPrimitives.ReadUInt64LittleEndian(signature.AsSpan(20));
+
+            // 上限先扣掉 32 字节起始头：超了就不提交，而不是截断（截断会让两侧算出不同 id）
+            if (nextHeaderSize == 0
+                || nextHeaderSize > (ulong)(ProofLimits.HeaderMaxBytes - SignatureSize)
+                || nextHeaderOffset > long.MaxValue)
+            {
+                return null;
+            }
+
+            long nextHeaderPosition = signatureOffset + SignatureSize + (long)nextHeaderOffset;
+            if (nextHeaderPosition < 0 || nextHeaderPosition + (long)nextHeaderSize > stream.Length)
+            {
+                return null;
+            }
+
+            byte[] nextHeader = new byte[(int)nextHeaderSize];
+            stream.Position = nextHeaderPosition;
+            if (!TryReadExactly(stream, nextHeader))
+            {
+                return null;
+            }
+
+            byte[] headerBase = new byte[SignatureSize + nextHeader.Length];
+            signature.CopyTo(headerBase, 0);
+            nextHeader.CopyTo(headerBase, SignatureSize);
+
+            return nextHeader[0] == KEncodedHeader
+                ? ParseEncodedProofHeader(stream, signatureOffset, headerBase, nextHeader)
+                : ParsePlainProofHeader(stream, signatureOffset, headerBase);
+        }
+
+        /// <summary>明文头：AES 在数据 folder 里，材料 = 起始头 ‖ 明文头；sample 取该 folder 的打包流</summary>
+        private static SevenZipProofLayout? ParsePlainProofHeader(Stream stream, long signatureOffset, byte[] headerBase)
+        {
+            var reader = new SpanReader(headerBase, SignatureSize);
+
+            // 第一个字节是 kHeader 段标记，不是"下一个段"——上面的循环从它之后才开始
+            if (!reader.TryReadByte(out byte firstSection) || firstSection != KHeader)
+            {
+                return null;
+            }
+
+            StreamsInfo streams = new()
+            {
+                PackSizes = [],
+                FirstFolderCoders = [],
+                FirstFolderUnpackSizes = [],
+                NumUnpackStreams = [],
+                AllFolderCoders = [],
+                AllFolderUnpackSizes = [],
+                AllFolderAesFirst = [],
+            };
+            bool foundMainStreams = false;
+
+            while (reader.TryReadByte(out byte section))
+            {
+                if (section == KEnd)
+                {
+                    break;
+                }
+
+                switch (section)
+                {
+                    case KMainStreamsInfo:
+                        if (!TryReadStreamsInfo(ref reader, out streams))
+                        {
+                            return null;
+                        }
+
+                        foundMainStreams = true;
+                        break;
+
+                    case KAdditionalStreamsInfo:
+                        if (!TryReadStreamsInfo(ref reader, out _))
+                        {
+                            return null;
+                        }
+
+                        break;
+
+                    case KArchiveProperties:
+                        if (!TrySkipProperties(ref reader))
+                        {
+                            return null;
+                        }
+
+                        break;
+
+                    case KFilesInfo:
+                        if (!TryReadFilesInfo(ref reader, out _, out _, out _))
+                        {
+                            return null;
+                        }
+
+                        break;
+
+                    default:
+                        return null;
+                }
+            }
+
+            if (!foundMainStreams || streams.PackSizes.Count == 0)
+            {
+                return null;
+            }
+
+            if (!TryLocateEncryptedFolder(streams, out int folderIndex, out long packedOffset, out long packSize))
+            {
+                return null;
+            }
+
+            _ = folderIndex;
+
+            if (packSize <= 0 || packedOffset < 0 || packedOffset + packSize > stream.Length)
+            {
+                return null;
+            }
+
+            return new SevenZipProofLayout
+            {
+                Header = headerBase,
+                SampleOffset = packedOffset,
+                SampleSize = packSize,
+            };
+        }
+
+        /// <summary>
+        /// 在 folder 列表里找第一个链首是 AES 的 folder，并算出它的打包流在文件里的位置。
+        /// <para>
+        /// 打包流按 folder 顺序连续存放：第 i 个 folder 的流起点 = <c>PackPos</c> + 前 i 个长度之和。
+        /// 只接受「每个 folder 一个打包流」的简单链，复杂 coder 的绑定关系在解析阶段已被拒。
+        /// </para>
+        /// </summary>
+        private static bool TryLocateEncryptedFolder(
+            StreamsInfo streams,
+            out int folderIndex,
+            out long packedOffset,
+            out long packSize)
+        {
+            folderIndex = -1;
+            packedOffset = 0;
+            packSize = 0;
+
+            if (streams.AllFolderAesFirst.Count == 0 || streams.AllFolderAesFirst.Count != streams.PackSizes.Count)
+            {
+                return false;
+            }
+
+            long offset = (long)streams.PackPos;
+            for (int i = 0; i < streams.PackSizes.Count; i++)
+            {
+                if (streams.AllFolderAesFirst[i])
+                {
+                    folderIndex = i;
+                    packedOffset = offset;
+                    packSize = (long)streams.PackSizes[i];
+                    return true;
+                }
+
+                offset += (long)streams.PackSizes[i];
+            }
+
+            return false;
+        }
+
+        /// <summary>LZMA1 的方法 ID（<c>03 01 01</c>）：7z 用它压缩归档头</summary>
+        private static readonly byte[] LzmaMethodId = [0x03, 0x01, 0x01];
+
+        /// <summary>
+        /// 编码头：三种链分别处理，见 <see cref="TryReadProofMaterial"/> 的说明。
+        /// </summary>
+        private static SevenZipProofLayout? ParseEncodedProofHeader(
+            Stream stream,
+            long signatureOffset,
+            byte[] headerBase,
+            byte[] nextHeader)
+        {
+            var reader = new SpanReader(nextHeader, 1);
+
+            if (!TryReadStreamsInfo(ref reader, out StreamsInfo streams)
+                || streams.FolderCount != 1
+                || streams.PackSizes.Count != 1
+                || streams.AllFolderCoders.Count != 1
+                || streams.AllFolderUnpackSizes.Count != 1)
+            {
+                return null;
+            }
+
+            CoderInfo[] coders = streams.AllFolderCoders[0];
+            if (coders.Length == 0 || coders[0].Properties is null)
+            {
+                return null;
+            }
+
+            ulong packSize = streams.PackSizes[0];
+            long packedOffset = signatureOffset + SignatureSize + (long)streams.PackPos;
+
+            if (packSize == 0
+                || packSize > (ulong)ProofLimits.HeaderMaxBytes
+                || headerBase.Length + (long)packSize > ProofLimits.HeaderMaxBytes
+                || packedOffset < 0
+                || packedOffset + (long)packSize > stream.Length)
+            {
+                return null;
+            }
+
+            byte[] packed = new byte[(int)packSize];
+            stream.Position = packedOffset;
+            if (!TryReadExactly(stream, packed))
+            {
+                return null;
+            }
+
+            // 情况一：链首是 AES（`-mhe`）。头是密文，没有密码解不开，
+            // 所以材料就提交密文本身——否则材料会变成密码相关，违反 §2 第 4 条
+            if (coders[0].Method.AsSpan().SequenceEqual(AesMethodId))
+            {
+                byte[] header = new byte[headerBase.Length + packed.Length];
+                headerBase.CopyTo(header, 0);
+                packed.CopyTo(header, headerBase.Length);
+
+                return new SevenZipProofLayout { Header = header, SampleOffset = -1, SampleSize = 0 };
+            }
+
+            // 情况二：只有一个 LZMA1 coder（多文件 7z 的默认形态）。头被压缩但**未加密**，
+            // 展开它不需要密码，所以可以拿到 AES 参数再按明文头走
+            if (coders.Length != 1 || !coders[0].Method.AsSpan().SequenceEqual(LzmaMethodId))
+            {
+                return null;
+            }
+
+            ulong[] unpackSizes = streams.AllFolderUnpackSizes[0];
+            if (unpackSizes.Length != 1 || unpackSizes[0] == 0)
+            {
+                return null;
+            }
+
+            int expectedSize = (int)Math.Min(unpackSizes[0], (ulong)(ProofLimits.HeaderMaxBytes - SignatureSize));
+            if (unpackSizes[0] > (ulong)(ProofLimits.HeaderMaxBytes - SignatureSize))
+            {
+                return null;
+            }
+
+            byte[]? decoded = LzmaDecoder.TryDecode(
+                coders[0].Properties, packed, expectedSize, ProofLimits.HeaderMaxBytes - SignatureSize);
+
+            if (decoded is null || decoded.Length == 0 || decoded[0] != KHeader)
+            {
+                return null;
+            }
+
+            byte[] plainBase = new byte[SignatureSize + decoded.Length];
+            headerBase.AsSpan(0, SignatureSize).CopyTo(plainBase);
+            decoded.CopyTo(plainBase, SignatureSize);
+
+            return ParsePlainProofHeader(stream, signatureOffset, plainBase);
         }
 
         private static SevenZipStoreLayout? Parse(byte[] header, long signatureOffset)
@@ -276,8 +585,21 @@ namespace ArchivePasswordTestTool
             public CoderInfo[] FirstFolderCoders;
             public ulong[] FirstFolderUnpackSizes;
             public bool FirstFolderIsAesThenCopy;
+
+            /// <summary>第一个 folder 的链首是 AES（打包流先喂 AES）：能解密就知道密码对不对</summary>
+            public bool FirstFolderIsAesFirst;
+
             public bool FirstFolderCrcDefined;
             public List<int> NumUnpackStreams;
+
+            /// <summary>全部 folder 的 coder 链（在线共享要挑第一个加密 folder，可能在中间）</summary>
+            public List<CoderInfo[]> AllFolderCoders;
+
+            /// <summary>全部 folder 的 <c>CodersUnPackSize</c></summary>
+            public List<ulong[]> AllFolderUnpackSizes;
+
+            /// <summary>每个 folder 的链首是否为 AES</summary>
+            public List<bool> AllFolderAesFirst;
         }
 
         private readonly struct CoderInfo(byte[] method, byte[]? properties)
@@ -295,6 +617,9 @@ namespace ArchivePasswordTestTool
                 FirstFolderCoders = [],
                 FirstFolderUnpackSizes = [],
                 NumUnpackStreams = [],
+                AllFolderCoders = [],
+                AllFolderUnpackSizes = [],
+                AllFolderAesFirst = [],
             };
 
             while (reader.TryReadByte(out byte section))
@@ -389,6 +714,7 @@ namespace ArchivePasswordTestTool
         {
             var folderCoders = new List<CoderInfo[]>();
             var folderChains = new List<bool>();
+            var folderAesFirst = new List<bool>();
             var folderUnpackSizes = new List<ulong[]>();
 
             while (reader.TryReadByte(out byte section))
@@ -399,6 +725,7 @@ namespace ArchivePasswordTestTool
                         info.FolderCount = folderCoders.Count;
                         info.FirstFolderCoders = folderCoders.Count > 0 ? folderCoders[0] : [];
                         info.FirstFolderIsAesThenCopy = folderChains.Count > 0 && folderChains[0];
+                        info.FirstFolderIsAesFirst = folderAesFirst.Count > 0 && folderAesFirst[0];
                         info.FirstFolderUnpackSizes = folderUnpackSizes.Count > 0 ? folderUnpackSizes[0] : [];
                         return true;
 
@@ -417,14 +744,18 @@ namespace ArchivePasswordTestTool
 
                             for (ulong i = 0; i < folderCount; i++)
                             {
-                                if (!TryReadFolder(ref reader, out CoderInfo[] folderCoderList, out bool isAesThenCopy))
+                                if (!TryReadFolder(ref reader, out CoderInfo[] folderCoderList, out bool isAesThenCopy, out bool isAesFirst))
                                 {
                                     return false;
                                 }
 
                                 folderCoders.Add(folderCoderList);
                                 folderChains.Add(isAesThenCopy);
+                                folderAesFirst.Add(isAesFirst);
                                 folderUnpackSizes.Add([]);
+                                info.AllFolderCoders.Add(folderCoderList);
+                                info.AllFolderUnpackSizes.Add([]);
+                                info.AllFolderAesFirst.Add(isAesFirst);
                             }
 
                             break;
@@ -445,6 +776,11 @@ namespace ArchivePasswordTestTool
                                 }
 
                                 folderUnpackSizes[f] = sizes;
+
+                                if (f < info.AllFolderUnpackSizes.Count)
+                                {
+                                    info.AllFolderUnpackSizes[f] = sizes;
+                                }
                             }
 
                             break;
@@ -475,10 +811,11 @@ namespace ArchivePasswordTestTool
         /// 解析单个 folder 的 coder 列表、绑定对与打包流索引，并判断它是否恰为 [AES, Copy] 的直连链。
         /// 复杂 coder（多入多出）与 alternative methods 一律拒绝。
         /// </summary>
-        private static bool TryReadFolder(ref SpanReader reader, out CoderInfo[] coders, out bool isAesThenCopy)
+        private static bool TryReadFolder(ref SpanReader reader, out CoderInfo[] coders, out bool isAesThenCopy, out bool isAesFirst)
         {
             coders = [];
             isAesThenCopy = false;
+            isAesFirst = false;
 
             if (!reader.TryReadNumber(out ulong numCoders) || numCoders == 0 || numCoders > MaxCoders)
             {
@@ -548,26 +885,39 @@ namespace ArchivePasswordTestTool
                 }
             }
 
-            // 打包流数为 1 时索引由约束推导，不占字节；多个时显式列出
+            // 打包流数为 1 时索引由约束推导，不占字节；多个时显式列出（每项一个 vint，不是每项一个字节）
             int packedStreamCount = totalInStreams - bindPairCount;
             if (packedStreamCount <= 0)
             {
                 return false;
             }
 
-            if (packedStreamCount > 1 && !reader.TrySkip(packedStreamCount))
+            if (packedStreamCount > 1)
             {
-                return false;
+                for (int i = 0; i < packedStreamCount; i++)
+                {
+                    if (!reader.TryReadNumber(out _))
+                    {
+                        return false;
+                    }
+                }
             }
 
             // 只认「两个简单 coder，且第 2 个的输入来自第 1 个的输出」：
             // 这样唯一的未绑定输入是 coder[0]，即打包流先喂 AES、AES 的输出再喂 Copy
+            bool aesIsFirst = firstBindIn == 1 && firstBindOut == 0;
+
             isAesThenCopy = coders.Length == 2
-                && firstBindIn == 1
-                && firstBindOut == 0
+                && aesIsFirst
                 && coders[0].Method.AsSpan().SequenceEqual(AesMethodId)
                 && coders[1].Method.Length == 1
                 && coders[1].Method[0] == CopyMethodId
+                && coders[0].Properties is not null;
+
+            // 链首是 AES 即可（后面接 Copy / LZMA2 / BZip2 都行）：在线共享只需要能派生密钥
+            isAesFirst = coders.Length == 2
+                && aesIsFirst
+                && coders[0].Method.AsSpan().SequenceEqual(AesMethodId)
                 && coders[0].Properties is not null;
 
             return true;
@@ -599,16 +949,20 @@ namespace ArchivePasswordTestTool
 
                     case KSize:
                         {
-                            // 只有子流数 > 1 的 folder 才有条目，且每个只写 n-1 个（最后一个由 folder 大小推出）
+                            // 只有子流数 > 1 的 folder 才有条目，且每个只写 n-1 个（最后一个由 folder 大小推出）。
+                            // 每个尺寸是一个 vint：不能按条目数跳字节（9F 40 这种两字节编码会立刻错位）
                             int count = 0;
                             for (int i = 0; i < info.FolderCount; i++)
                             {
                                 count += Math.Max(0, StreamsInFolder(info, i) - 1);
                             }
 
-                            if (!reader.TrySkip(count))
+                            for (int i = 0; i < count; i++)
                             {
-                                return false;
+                                if (!reader.TryReadNumber(out _))
+                                {
+                                    return false;
+                                }
                             }
 
                             break;
@@ -806,10 +1160,10 @@ namespace ArchivePasswordTestTool
             private readonly byte[] _data;
             private int _position;
 
-            public SpanReader(byte[] data)
+            public SpanReader(byte[] data, int start = 0)
             {
                 _data = data;
-                _position = 0;
+                _position = start;
             }
 
             public bool TryReadByte(out byte value)

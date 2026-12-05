@@ -53,6 +53,7 @@ public sealed class TestDataFixture
             CreatePayloadIfMissing();
             CreateDictionariesIfMissing();
             CreateSevenZipFixtures();
+            CreateMultiFileSevenZipFixtures();
             CreateRarFixtureFiles();
             CreateNonArchiveExeIfMissing();
         }
@@ -158,6 +159,54 @@ public sealed class TestDataFixture
         CreateIfMissing("SecretSfxHeader.exe",
             p => RunSevenZip($"a -y -sfx -mhe=on \"{p}\" \"{payload}\" -p{CorrectPassword}"));
     }
+
+    /// <summary>
+    /// 多文件 7z 样本：固实 / 非固实 / header 加密。
+    /// <para>
+    /// 非固实会让每个文件各自成为一个 folder（实测 3 个文件 → 3 个 folder），
+    /// 是「多 folder 只取第一个加密 folder」这条规则的唯一实证来源。
+    /// </para>
+    /// <para>
+    /// 多文件 7z 的头默认被 LZMA1 压缩（<c>kEncodedHeader</c>），AES 参数在压缩头里，
+    /// 所以这组样本同时是 LZMA1 头部展开的验收依据。
+    /// </para>
+    /// </summary>
+    private void CreateMultiFileSevenZipFixtures()
+    {
+        string[] sources = MultiFileSources();
+
+        CreateIfMissing("MultiSolid.7z",
+            p => RunSevenZip($"a -y -t7z -ms=on -m0=lzma2 -mx5 -p{CorrectPassword} \"{p}\" {Quote(sources)}"));
+        CreateIfMissing("MultiNonSolid.7z",
+            p => RunSevenZip($"a -y -t7z -ms=off -m0=lzma2 -mx5 -p{CorrectPassword} \"{p}\" {Quote(sources)}"));
+        CreateIfMissing("MultiHeader.7z",
+            p => RunSevenZip($"a -y -t7z -ms=off -m0=lzma2 -mx5 -mhe=on -p{CorrectPassword} \"{p}\" {Quote(sources)}"));
+        CreateIfMissing("MultiPlain.7z",
+            p => RunSevenZip($"a -y -t7z -ms=off -mhc=off -m0=lzma2 -mx5 -p{CorrectPassword} \"{p}\" {Quote(sources)}"));
+    }
+
+    /// <summary>多文件样本的三个源文件（内容互不相同，避免被压成同一个块）</summary>
+    private string[] MultiFileSources()
+    {
+        string[] names = ["MultiAlpha.bin", "MultiBravo.bin", "MultiCharlie.bin"];
+        string[] paths = new string[names.Length];
+
+        for (int i = 0; i < names.Length; i++)
+        {
+            paths[i] = Archive(names[i]);
+            if (!File.Exists(paths[i]))
+            {
+                var bytes = new byte[8000];
+                Random.Shared.NextBytes(bytes);
+                File.WriteAllBytes(paths[i], bytes);
+            }
+        }
+
+        return paths;
+    }
+
+    private static string Quote(IEnumerable<string> paths) =>
+        string.Join(' ', paths.Select(path => $"\"{path}\""));
 
     private void CreateNonArchiveExeIfMissing()
     {

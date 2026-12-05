@@ -358,8 +358,11 @@ Please download and install 7-Zip first.</value>
   <data name="OnlineReportFailed" xml:space="preserve">
     <value>Password report failed: {0}</value>
   </data>
-  <data name="OnlineNotConfigured" xml:space="preserve">
-    <value>Online service is not configured yet (edit OnlineService.DefaultServiceUrl or pass -Api).</value>
+  <data name="OnlineMaterialUnavailable" xml:space="preserve">
+    <value>This archive does not provide verifiable material for online sharing; skipping.</value>
+  </data>
+  <data name="OnlineIdMismatch" xml:space="preserve">
+    <value>Online service computed a different id ({0}); client and server normalization may differ.</value>
   </data>
   <data name="InteractiveDictionaryPrompt" xml:space="preserve">
     <value>[bold cyan]Please drag the password dictionary into this window.[/]

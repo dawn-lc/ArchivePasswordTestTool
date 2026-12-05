@@ -955,15 +955,20 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 
 ### 在线服务契约
 
-一个压缩包哈希对应一个密码。
+索引键是**验证材料算出的 id**，不是整个文件的哈希。
 
 ```text
-查询  GET  {url}?hash={sha256hex}  → 200 + {"password":"..."}（404/空=无记录）
-回传  POST {url}                   body {"hash":"{sha256hex}","password":"..."} → 2xx
+查询  GET  {url}?id={id}  → 200 + {"password":"..."}（404/空=无记录）
+回传  POST {url}          body {"format","header","sample","password","pow","result"} → 2xx + {"id":"..."}
 ```
 
-部署实际服务后修改 `OnlineService.DefaultServiceUrl`（默认占位地址指向本机保留端口，
-未修改时提示"未配置"并跳过，保证离线环境不会因超时拖慢启动）。
+服务尚未上线，线上没有历史数据。服务端拿密码自己验算材料、自己重算 id，不再信任客户端声明；
+`sample` 与 `header` 都是 Base64，`pow` 是内存硬工作量证明（68 项以上的块 + Merkle 路径，往返约 270 KiB）。
+完整的字节级协议、验算依据与测试向量见 [在线共享防伪机制](ONLINE-SHARE-PROOF.md)。
+
+部署实际服务后修改 `OnlineService.DefaultServiceUrl`。默认值仍是占位地址（本机保留端口）：
+**未修改时整个在线功能静默跳过**（不读材料、不发请求、不输出提示），保证离线环境不会因超时拖慢启动，
+也不会给默认配置的用户多出一条他们无从处置的提示。
 
 ## 测试
 
@@ -977,6 +982,26 @@ dotnet test ArchivePasswordTestTool.Tests\ArchivePasswordTestTool.Tests.csproj
 - 覆盖范围：格式识别（含 SFX 签名偏移）、分卷收集规则、字典消费语义（含并发出队）、
   多进程协议与批大小调度、在线服务交互（内置 fake HTTP server）、多语言资源一致性、
   源码编码与 CET 位、以及针对真实 exe 的端到端矩阵
+
+### 重型基准按需跑（默认跳过）
+
+内存硬 PoW 的生产参数是 **4 GiB 填充**，量它要同时占掉数 GiB 内存与数秒墙钟。这类用例标为 `[HeavyFact]`，**默认 Skip**，只有显式设环境变量才执行：
+
+```powershell
+$env:APTT_HEAVY_TESTS = '1'
+dotnet test ArchivePasswordTestTool.Tests\ArchivePasswordTestTool.Tests.csproj -c Release --filter "FullyQualifiedName~MemoryHardPowTests"
+Remove-Item Env:\APTT_HEAVY_TESTS
+```
+
+为什么要分开（这是被实测逼出来的，不是洁癖）：
+
+- 同一段代码在本机独占跑 5.1 s，在全量测试并行跑时实测过 **24.6 s（4.8× 退化）**。任何固定阈值都会在这两者之间反复抖动；放宽到不抖的阈值（如 60 s）又拦不住它本要拦的「参数翻倍」。
+- 而它想拦的回归其实已经有精确守卫：`ProductionParametersMatchDocumentedValues` 把块数 `2^22`、lane `4`、抽查 `64`、证明 `275217` 字节全部锁死，参数被改大不可能悄悄通过。
+- CI 是 4 vCPU / 16 GB 的共享机器，`MemoryScaling` 还要跑 8 GiB —— 留在默认集里除了增加 OOM 与超时风险，得不到额外信号。
+
+重型用例清单：`MemoryHardPowTests` 的 `LaneScaling` / `ProductionProfile` / `MemoryScaling` / `GrindCostPerAttempt`，`PowDemoTests.Demonstrate`，`SubmitFlowMeasurementTests` 的两项。
+
+**正确性没有因此降级**：所有篡改 / 锚点 / 多 lane / 往返用例都用 1–4 MiB 的小参数，毫秒级，仍在 CI 里跑，且覆盖的代码路径与生产参数完全相同（`PowParameters` 只改规模，不改逻辑）。生产规模的数字属于「文档数据」，由本地手动跑出来记录。
 
 ### 断言必须与界面语言无关
 
@@ -1008,6 +1033,7 @@ dotnet test ArchivePasswordTestTool.Tests\ArchivePasswordTestTool.Tests.csproj
 | `Rar5ArchiveWriterTests`                                     | 合成 RAR5 被真实 7-Zip 解开且内容逐字节一致、错误密码必被拒、头部 CRC 覆盖范围、样本可重复          |
 | `Rar5ReferenceCompareTests`                                  | 与本地 WinRAR 产出的同参数归档做结构对照（无 WinRAR 时空跑，属开发期手段）                          |
 | `NonArchiveDataTests`                                        | 前置/尾随杂数据下的格式定位、归档精确起止、分离结果逐字节相同且 7-Zip 通过、分卷拒绝分离            |
+| `MemoryHardPowTests`                                         | 生产参数与文档一致（`2^22` 块 / 4 lane / 64 抽查 / 275217 字节）；篡改任一层都失效；每 lane 锚点都被校验 |
 
 ## 字典编码
 

@@ -20,11 +20,15 @@ namespace ArchivePasswordTestTool
         private string archivePath = string.Empty;
         private string dictionaryPath = string.Empty;
 
-        // 归档哈希：Base64 版用于结果文件，Hex 版作为在线服务的归档标识。
-        // 均为惰性计算（见 ComputeArchiveHash）——离线且不保存结果时一次都不读全文件
+        // 归档哈希：仅用于结果文件（用户确认保存后才算）。
+        // 在线共享改用验证材料（ProofMaterial），不再读整个文件
         private string archiveHash = string.Empty;
-        private string archiveHashHex = string.Empty;
         private bool hashComputed;
+
+        // 在线共享的验证材料：测试开始时提取一次并缓存，报告时复用（§3.3）。
+        // 中途重读会得到另一个 id，等于把正确密码挂到了错误的 id 上
+        private Proof.ProofMaterial? proofMaterial;
+        private bool proofMaterialRead;
 
         /// <summary>
         /// 归档是否已成功探测（决定是否询问保存报告）。
@@ -164,18 +168,24 @@ namespace ArchivePasswordTestTool
                     return 0;
                 }
 
-                // 在线共享（默认开启）：按哈希向服务器查询共享密码（一个哈希对应一个密码），
+                // 在线共享（默认开启）：用验证材料算出的 id 向服务器查询共享密码，
                 // 存在则置于队列最前优先测试；失败只提示不阻断。
-                // 工作进程不做网络操作，只有主进程在此请求
+                // 工作进程不做网络操作，只有主进程在此请求。
+                // 服务未配置（占位地址）时**静默跳过**，连材料都不读：该功能尚未上线，
+                // 不应该让默认配置下的每次运行都多出一条用户无从处置的提示
                 string? onlinePassword = null;
-                if (options.QueryOnline)
+                if (options.QueryOnline && onlineEnabled)
                 {
-                    if (onlineEnabled)
+                    Proof.ProofMaterial? material = GetProofMaterial(archiveInfo);
+                    if (material is null)
                     {
-                        ComputeArchiveHash();
+                        // 该归档拿不到足够判据（§3.3）：宁可不共享，也不污染
+                        Ui.WriteMuted(Resources.OnlineMaterialUnavailable);
                     }
-
-                    onlinePassword = Sync.RequestOnlinePassword(options.OnlineServiceUrl, archiveHashHex);
+                    else
+                    {
+                        onlinePassword = Sync.RequestOnlinePassword(options.OnlineServiceUrl, material);
+                    }
                 }
 
                 using var dictionary = new PasswordDictionary(dictionaryPath, onlinePassword: onlinePassword);
@@ -263,11 +273,15 @@ namespace ArchivePasswordTestTool
                     ConsoleTitle.ShowFound();
                 }
 
-                // 密码回传（默认开启）：找到即把 哈希+密码 POST 给服务端供他人共享；失败只提示
+                // 密码回传（默认开启）：找到即把 验证材料+密码 POST 给服务端供他人共享；失败只提示。
+                // 复用的是测试开始时提取并缓存的那份材料
                 if (!string.IsNullOrEmpty(foundPassword) && options.ReportOnline && onlineEnabled)
                 {
-                    ComputeArchiveHash();
-                    Sync.ReportFoundPassword(options.OnlineServiceUrl, archiveHashHex, foundPassword);
+                    Proof.ProofMaterial? material = GetProofMaterial(archiveInfo);
+                    if (material is not null)
+                    {
+                        Sync.ReportFoundPassword(options.OnlineServiceUrl, material, foundPassword, found: true);
+                    }
                 }
 
                 return 0;
@@ -354,7 +368,38 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 计算压缩包哈希（惰性、幂等）：Base64 版给结果文件，Hex 版给在线服务。
+        /// 提取在线共享的验证材料（惰性、幂等、与密码无关）。
+        /// <para>
+        /// 读量由结构决定，上限 1 MiB + 1056 字节，<b>不随归档体积增长</b>——
+        /// 这是相对旧契约（整文件 SHA-256）的核心改进。提取失败返回 <see langword="null"/>，
+        /// 调用方应视为「该归档不参与共享」，而不是退化成别的键。
+        /// </para>
+        /// <para>
+        /// 结果在测试开始时缓存一次，报告时复用：中途重读会得到另一个 id，
+        /// 等于把正确密码挂到了错误的 id 上（§3.3）。
+        /// </para>
+        /// </summary>
+        private Proof.ProofMaterial? GetProofMaterial(ArchiveInfo info)
+        {
+            if (proofMaterialRead)
+            {
+                return proofMaterial;
+            }
+
+            proofMaterialRead = true;
+
+            // 分卷按逻辑流读取（§3.1）：把 .001/.002/… 拼成一条流再提取。
+            // 只读首卷会把 sample 截在卷边界上，算出与完整归档不同的 id
+            IReadOnlyList<string> paths = ArchiveContext.TryGetVolumePaths(archivePath, out List<string> volumes)
+                ? volumes
+                : [archivePath];
+
+            proofMaterial = Proof.ProofMaterialReader.TryRead(paths, info.Type, info.SignatureOffset);
+            return proofMaterial;
+        }
+
+        /// <summary>
+        /// 计算压缩包哈希（惰性、幂等）：只给结果文件用。
         /// 分块 TransformBlock 计算并驱动进度条按字节推进（大文件不再黑屏干等）
         /// </summary>
         private void ComputeArchiveHash()
@@ -383,9 +428,7 @@ namespace ArchivePasswordTestTool
                     }
 
                     _ = hashAlgorithm.TransformFinalBlock([], 0, 0);
-                    var hashBytes = hashAlgorithm.Hash!;
-                    archiveHash = Convert.ToBase64String(hashBytes);
-                    archiveHashHex = Convert.ToHexString(hashBytes).ToLowerInvariant();
+                    archiveHash = Convert.ToBase64String(hashAlgorithm.Hash!);
 
                     // 空文件无字节可读，强制补满避免进度条停在起点
                     hashTask.Value = hashTask.MaxValue;

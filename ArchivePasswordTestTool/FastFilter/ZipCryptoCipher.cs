@@ -69,6 +69,29 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
+        /// 加一个字节（同时推进 key）。key 调度与 <see cref="Decrypt"/> 完全相同，只是返回异或后的密文——
+        /// ZipCrypto 是自反的流密码，加密与解密只差在取哪一个值返回。
+        /// </summary>
+        public byte Encrypt(byte plain)
+        {
+            byte cipher = (byte)(plain ^ NextKeyByte());
+            UpdateKeys(plain);
+            return cipher;
+        }
+
+        /// <summary>标准 CRC32（初值 <c>0xFFFFFFFF</c>、结果取反），即 zip 本地头里 <c>CRC-32</c> 字段的值（也是加密头校验字节的来源）</summary>
+        public static uint ComputeCrc32(ReadOnlySpan<byte> data)
+        {
+            uint crc = 0xFFFFFFFFu;
+            foreach (byte value in data)
+            {
+                crc = Crc32(crc, value);
+            }
+
+            return ~crc;
+        }
+
+        /// <summary>
         /// 就地解密。密钥流与位置相关，必须从加密头开始连续调用。
         /// </summary>
         public void Decrypt(Span<byte> data)

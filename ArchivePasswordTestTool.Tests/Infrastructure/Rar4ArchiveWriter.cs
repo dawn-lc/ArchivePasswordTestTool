@@ -26,6 +26,12 @@ internal static class Rar4ArchiveWriter
     private const ushort LhdPassword = 0x0004;
     private const ushort LhdSalt = 0x0400;
 
+    /// <summary>文件/服务头标志 <c>LHD_LONG_BLOCK</c>：真实归档的文件头都会置位</summary>
+    private const ushort LhdLongBlock = 0x8000;
+
+    /// <summary>主头标志 <c>MHD_PASSWORD</c>：置位表示主头之后的全部头部都被加密（WinRAR 的 <c>-hp</c>）</summary>
+    private const ushort MhdPassword = 0x0080;
+
     private const byte UnpackVersion = 29;
     private const byte MethodStored = 0x30;
 
@@ -101,6 +107,108 @@ internal static class Rar4ArchiveWriter
         output.Write(fileHeader);
         output.Write(cipher);
         output.Write(endHeader);
+    }
+
+    /// <summary>
+    /// 生成一个「单文件 + 头部与数据都加密」（WinRAR 的 <c>-hp</c>）的 RAR4 存档。
+    /// <para>
+    /// WinRAR 7 已不再支持 <c>-ma4</c>（<c>Rar.exe a -ma4 …</c> 报 <c>ERROR: Unknown option: ma4</c>），
+    /// 所以真实 <c>-hp</c> 样本只能自己合成。布局按 UnRAR <c>ReadHeader15</c> / <c>FullHeaderSize</c>：
+    /// 主头明文（否则读不到 <c>MHD_PASSWORD</c>），之后每个头 = 8 字节盐 + <c>align16(HeadSize)</c> 密文，
+    /// CBC 在每个头重启。
+    /// </para>
+    /// <para>
+    /// 反向验证方式是外部的：把本函数产出的存档交给 WinRAR / 7-Zip 解，它们若能用同一密码解开，
+    /// 就说明这里的布局与真实实现一致（这两个实现都不读本仓库的代码）。
+    /// </para>
+    /// </summary>
+    /// <param name="path">输出路径</param>
+    /// <param name="entryName">归档内文件名</param>
+    /// <param name="plaintext">明文内容</param>
+    /// <param name="password">密码</param>
+    /// <param name="saltSeed">盐种子：三个盐（数据 / 文件头 / 结束头）由它确定性派生</param>
+    public static void CreateHeaderEncrypted(string path, string entryName, byte[] plaintext, string password, byte saltSeed)
+    {
+        byte[] passwordBytes = Encoding.Unicode.GetBytes(password);
+        byte[] name = Encoding.ASCII.GetBytes(entryName);
+
+        // 数据：用文件头里携带的盐单独派生
+        byte[] dataSalt = MakeSalt(saltSeed, 0);
+        byte[] dataCipher = Encrypt(plaintext, passwordBytes, dataSalt);
+
+        int fileHeaderSize = 32 + name.Length + dataSalt.Length;
+        byte[] fileHeader = new byte[fileHeaderSize];
+        fileHeader[2] = FileHeadType;
+        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(3), LhdLongBlock | LhdPassword | LhdSalt);
+        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(5), (ushort)fileHeaderSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(7), (uint)dataCipher.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(11), (uint)plaintext.Length);
+        fileHeader[15] = 2;
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(16), Crc32.Compute(plaintext));
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(20), DosTimestamp(new DateTime(2024, 1, 2, 3, 4, 6)));
+        fileHeader[24] = UnpackVersion;
+        fileHeader[25] = MethodStored;
+        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(26), (ushort)name.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(28), 0x20);
+        name.CopyTo(fileHeader, 32);
+        dataSalt.CopyTo(fileHeader, 32 + name.Length);
+        WriteHeadCrc(fileHeader);
+
+        // 主头：明文，但带上 MHD_PASSWORD 表示后面全是密文
+        byte[] mainHeader = new byte[13];
+        mainHeader[2] = MainHeadType;
+        BinaryPrimitives.WriteUInt16LittleEndian(mainHeader.AsSpan(3), MhdPassword);
+        BinaryPrimitives.WriteUInt16LittleEndian(mainHeader.AsSpan(5), (ushort)mainHeader.Length);
+        WriteHeadCrc(mainHeader);
+
+        byte[] endHeader = new byte[7];
+        endHeader[2] = EndHeadType;
+        BinaryPrimitives.WriteUInt16LittleEndian(endHeader.AsSpan(5), (ushort)endHeader.Length);
+        WriteHeadCrc(endHeader);
+
+        using var output = File.Create(path);
+        output.Write(Rar4Signature);
+        output.Write(mainHeader);
+        WriteEncryptedHeader(output, fileHeader, passwordBytes, MakeSalt(saltSeed, 1));
+        output.Write(dataCipher);
+        WriteEncryptedHeader(output, endHeader, passwordBytes, MakeSalt(saltSeed, 2));
+    }
+
+    /// <summary>每个加密头：8 字节盐 ‖ AES-CBC(补零到 16 的倍数的明文头)</summary>
+    private static void WriteEncryptedHeader(Stream output, byte[] header, byte[] passwordBytes, byte[] salt)
+    {
+        output.Write(salt);
+        output.Write(Encrypt(header, passwordBytes, salt));
+    }
+
+    private static byte[] Encrypt(byte[] plaintext, byte[] passwordBytes, byte[] salt)
+    {
+        int paddedLength = (plaintext.Length + 15) / 16 * 16;
+        byte[] padded = new byte[paddedLength];
+        plaintext.CopyTo(padded, 0);
+
+        byte[] key = new byte[16];
+        byte[] iv = new byte[16];
+        Rar4KeyDerivation.DeriveKey(passwordBytes, salt, key, iv);
+
+        using Aes aes = Aes.Create();
+        aes.Mode = CipherMode.CBC;
+        aes.Padding = PaddingMode.None;
+        aes.Key = key;
+        aes.IV = iv;
+        using ICryptoTransform encryptor = aes.CreateEncryptor();
+        return encryptor.TransformFinalBlock(padded, 0, padded.Length);
+    }
+
+    private static byte[] MakeSalt(byte seed, int index)
+    {
+        byte[] salt = new byte[Rar4KeyDerivation.SaltSize];
+        for (int i = 0; i < salt.Length; i++)
+        {
+            salt[i] = (byte)(seed + index * 0x11 + i * 0x07 + 1);
+        }
+
+        return salt;
     }
 
     /// <summary>

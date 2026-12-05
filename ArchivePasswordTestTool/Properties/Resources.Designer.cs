@@ -937,13 +937,24 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
-        ///   查找类似 Online service is not configured yet (edit OnlineService.DefaultServiceUrl or pass -Api). 的本地化字符串。
+        ///   查找类似 This archive does not provide verifiable material for online sharing; skipping. 的本地化字符串。
         /// </summary>
-        public static string OnlineNotConfigured
+        public static string OnlineMaterialUnavailable
         {
             get
             {
-                return EmbeddedResourceManager.GetString("OnlineNotConfigured", resourceCulture);
+                return EmbeddedResourceManager.GetString("OnlineMaterialUnavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Online service computed a different id ({0}); client and server normalization may differ. 的本地化字符串。
+        /// </summary>
+        public static string OnlineIdMismatch
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("OnlineIdMismatch", resourceCulture);
             }
         }
 

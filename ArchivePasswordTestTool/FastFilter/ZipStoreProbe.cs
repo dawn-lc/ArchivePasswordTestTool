@@ -183,9 +183,7 @@ namespace ArchivePasswordTestTool
         /// </summary>
         public PasswordProbeResult Probe(string password)
         {
-            // 传统 zip 加密的密码字节按 OEM/ANSI 解释，非 ASCII 密码的编码取决于
-            // 7-Zip 内部转换（UTF-8 / 系统代码页），这里不做猜测——交回完整测密，
-            // 绝不因为编码假设错误而漏掉正确答案
+            // 传统 zip 加密的密码字节由 7-Zip 用 CP_ACP（本机 ANSI 代码页）转换，所以非 ASCII 密码的字节取决于跑程序的那台机器（docs/ONLINE-SHARE-PROOF.md §5.2），这里不做猜测——交回完整测密，绝不因为编码假设错误而漏掉正确答案
             foreach (char c in password)
             {
                 if (c > 0x7F)

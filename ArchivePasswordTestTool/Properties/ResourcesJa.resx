@@ -358,8 +358,11 @@
   <data name="OnlineReportFailed" xml:space="preserve">
     <value>パスワードの報告に失敗しました: {0}</value>
   </data>
-  <data name="OnlineNotConfigured" xml:space="preserve">
-    <value>オンラインサービスがまだ設定されていません（OnlineService.DefaultServiceUrl を編集するか、-Api を指定してください）。</value>
+  <data name="OnlineMaterialUnavailable" xml:space="preserve">
+    <value>このアーカイブは検証可能な材料を提供できないため、オンライン共有をスキップします。</value>
+  </data>
+  <data name="OnlineIdMismatch" xml:space="preserve">
+    <value>オンラインサービスが算出した id（{0}）がローカルと一致しません。正規化の実装にずれがある可能性があります。</value>
   </data>
   <data name="InteractiveDictionaryPrompt" xml:space="preserve">
     <value>[bold cyan]パスワード辞書をこのウィンドウにドラッグしてください。[/]

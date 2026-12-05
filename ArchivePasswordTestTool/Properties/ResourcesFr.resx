@@ -358,8 +358,11 @@ Veuillez d'abord télécharger et installer 7-Zip.</value>
   <data name="OnlineReportFailed" xml:space="preserve">
     <value>Échec du signalement du mot de passe : {0}</value>
   </data>
-  <data name="OnlineNotConfigured" xml:space="preserve">
-    <value>Le service en ligne n'est pas encore configuré (modifiez OnlineService.DefaultServiceUrl ou passez -Api).</value>
+  <data name="OnlineMaterialUnavailable" xml:space="preserve">
+    <value>Cette archive ne fournit pas de matériel vérifiable pour le partage en ligne ; ignoré.</value>
+  </data>
+  <data name="OnlineIdMismatch" xml:space="preserve">
+    <value>Le service en ligne a calculé un id différent ({0}) ; la normalisation du client et du serveur peut diverger.</value>
   </data>
   <data name="InteractiveDictionaryPrompt" xml:space="preserve">
     <value>[bold cyan]Veuillez glisser le dictionnaire de mots de passe dans cette fenêtre.[/]
