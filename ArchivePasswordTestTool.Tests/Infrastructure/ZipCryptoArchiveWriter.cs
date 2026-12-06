@@ -87,23 +87,7 @@ internal static class ZipCryptoArchiveWriter
         ushort flags = useDataDescriptor ? (ushort)(FlagEncrypted | FlagDataDescriptor) : FlagEncrypted;
         byte checkValue = useDataDescriptor ? (byte)(DosDate1980 >> 8) : (byte)(crc >> 24);
 
-        byte[] plain = new byte[ZipCryptoCipher.HeaderLength + packed.Length];
-        for (int i = 0; i < ZipCryptoCipher.HeaderLength - 1; i++)
-        {
-            plain[i] = (byte)(headerSeed + i);
-        }
-
-        plain[ZipCryptoCipher.HeaderLength - 1] = checkValue;
-        packed.CopyTo(plain, ZipCryptoCipher.HeaderLength);
-
-        var cipher = new ZipCryptoCipher();
-        cipher.Reset(passwordBytes);
-
-        byte[] encrypted = new byte[plain.Length];
-        for (int i = 0; i < plain.Length; i++)
-        {
-            encrypted[i] = cipher.Encrypt(plain[i]);
-        }
+        byte[] encrypted = EncryptPayload(packed, checkValue, passwordBytes, headerSeed);
 
         using var output = new MemoryStream();
 
@@ -165,6 +149,37 @@ internal static class ZipCryptoArchiveWriter
         WriteUInt16(output, 0);
 
         File.WriteAllBytes(path, output.ToArray());
+    }
+
+    /// <summary>
+    /// 拼出「12 字节加密头 + 数据」的明文并整体加密。
+    /// <para>
+    /// ZipCrypto 是流密码，12 字节加密头参与密钥流，因此<b>头和数据必须一起加密</b>；
+    /// 分两次加密会从第 13 字节起密钥流错位。头的前 11 字节由 <paramref name="headerSeed"/> 递推（保证可重复），
+    /// 第 12 字节是校验值：普通条目取 <c>CRC32 &gt;&gt; 24</c>，data descriptor 条目取 DOS 时间高字节。
+    /// </para>
+    /// </summary>
+    private static byte[] EncryptPayload(byte[] packed, byte checkValue, ReadOnlySpan<byte> passwordBytes, byte headerSeed)
+    {
+        byte[] plain = new byte[ZipCryptoCipher.HeaderLength + packed.Length];
+        for (int i = 0; i < ZipCryptoCipher.HeaderLength - 1; i++)
+        {
+            plain[i] = (byte)(headerSeed + i);
+        }
+
+        plain[ZipCryptoCipher.HeaderLength - 1] = checkValue;
+        packed.CopyTo(plain, ZipCryptoCipher.HeaderLength);
+
+        var cipher = new ZipCryptoCipher();
+        cipher.Reset(passwordBytes);
+
+        byte[] encrypted = new byte[plain.Length];
+        for (int i = 0; i < plain.Length; i++)
+        {
+            encrypted[i] = cipher.Encrypt(plain[i]);
+        }
+
+        return encrypted;
     }
 
     private static void WriteUInt16(Stream stream, ushort value)

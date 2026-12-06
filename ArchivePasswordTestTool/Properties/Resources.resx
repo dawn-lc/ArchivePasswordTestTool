@@ -403,12 +403,6 @@ You can also download it manually from the releases page.</value>
   <data name="FastFilterActive" xml:space="preserve">
     <value>Fast filter expects {0} content based on the entry's extension: only the first block is decrypted and matched against format signatures, and any match is still verified by a full 7-Zip test.</value>
   </data>
-  <data name="FastFilterActiveHeader" xml:space="preserve">
-    <value>Fast filter verifies the encrypted data's own structure (an encrypted-header checksum, a compression stream, or a password verifier) without relying on file names. A match is still verified by a full 7-Zip test.</value>
-  </data>
-  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
-    <value>The fast filter checks the encrypted structure itself rather than the file content. That check can be wrong on an unusual archive (very unlikely, but not impossible). A full decode settles it.</value>
-  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>Fast filter rejected every password</value>
   </data>

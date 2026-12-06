@@ -362,6 +362,47 @@ public sealed class EndToEndTests(TestDataFixture fx, ITestOutputHelper output)
         }
     }
 
+    // ---------- ZIP 的两种「拿不到真值」形态（走中央目录解析） ----------
+
+    /// <summary>
+    /// data descriptor 与 ZIP64 的 ZIP 都必须能被真程序破解。
+    /// <para>
+    /// 这两条是导出器与快筛的共同前提：7-Zip 自己也必须能读这些合成样本，
+    /// 否则「导出的 hash 能破」就只证明了我们自洽，没证明归档合法。
+    /// 所以断言的是<b>完整解码路径</b>找到密码，而不只是导出器/探测器自测通过。
+    /// </para>
+    /// </summary>
+    [Theory]
+    [InlineData("descriptor")]
+    [InlineData("zip64")]
+    public void SyntheticZipShapesFindPassword(string shape)
+    {
+        string archivePath = Path.Combine(Path.GetTempPath(), $"ApttZipShape{shape}{Guid.NewGuid():N}.zip");
+        byte[] plaintext = Enumerable.Range(0, 2048).Select(v => (byte)(v * 7 + 3)).ToArray();
+        byte[] passwordBytes = Encoding.ASCII.GetBytes(TestDataFixture.CorrectPassword);
+
+        if (shape == "descriptor")
+        {
+            ZipCryptoArchiveWriter.CreateStoredCryptoWithDescriptor(archivePath, "probe.bin", plaintext, passwordBytes);
+        }
+        else
+        {
+            Zip64ArchiveWriter.CreateZip64StoredCrypto(archivePath, "probe.bin", plaintext, passwordBytes);
+        }
+
+        try
+        {
+            var (ExitCode, Output) = RunTool($"-D \"{fx.Dict("PasswordDictionary.txt")}\" -F \"{archivePath}\"");
+
+            Assert.Equal(0, ExitCode);
+            Assert.Contains(TestDataFixture.CorrectPassword, Output);
+        }
+        finally
+        {
+            File.Delete(archivePath);
+        }
+    }
+
     // ---------- RAR 系（纯托管合成 RAR5，不依赖 WinRAR） ----------
 
     [Fact]

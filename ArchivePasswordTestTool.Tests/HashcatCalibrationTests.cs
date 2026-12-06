@@ -233,6 +233,71 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>
+    /// ZIP + data descriptor（<c>-m 17210</c>）：本地头没有大小与 CRC，
+    /// 导出器必须靠中央目录拿到真值。校验字节取 DOS 时间高字节，取错这里就过不了。
+    /// </summary>
+    [Fact]
+    public void ZipDataDescriptorCryptoHashIsCrackedByRealHashcat()
+    {
+        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
+        {
+            return;
+        }
+
+        string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibZipDescriptor{Guid.NewGuid():N}.zip");
+        byte[] plaintext = Enumerable.Range(0, 2048).Select(v => (byte)(v * 11 + 5)).ToArray();
+
+        ZipCryptoArchiveWriter.CreateStoredCryptoWithDescriptor(
+            archivePath, "probe.bin", plaintext, Encoding.ASCII.GetBytes("Correct123!"));
+
+        try
+        {
+            RunCalibration(
+                hashcat,
+                archivePath,
+                SevenZipGuids.CLSID_CFormatZip,
+                fx.Dict("DictOK.txt"),
+                expectedPassword: "Correct123!",
+                label: "zip-descriptor");
+        }
+        finally
+        {
+            File.Delete(archivePath);
+        }
+    }
+
+    /// <summary>ZIP + ZIP64（<c>-m 17210</c>）：大小真值在 <c>0x0001</c> extra 里</summary>
+    [Fact]
+    public void Zip64CryptoHashIsCrackedByRealHashcat()
+    {
+        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
+        {
+            return;
+        }
+
+        string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibZip64{Guid.NewGuid():N}.zip");
+        byte[] plaintext = Enumerable.Range(0, 2048).Select(v => (byte)(v * 13 + 7)).ToArray();
+
+        Zip64ArchiveWriter.CreateZip64StoredCrypto(
+            archivePath, "probe.bin", plaintext, Encoding.ASCII.GetBytes("Correct123!"));
+
+        try
+        {
+            RunCalibration(
+                hashcat,
+                archivePath,
+                SevenZipGuids.CLSID_CFormatZip,
+                fx.Dict("DictOK.txt"),
+                expectedPassword: "Correct123!",
+                label: "zip-zip64");
+        }
+        finally
+        {
+            File.Delete(archivePath);
+        }
+    }
+
+    /// <summary>
     /// 把字典中最先命中以外的东西都排除：只放密码本身，让「hashcat 没报错但也没找到」这种
     /// 静默失败变成明确的断言失败。
     /// </summary>

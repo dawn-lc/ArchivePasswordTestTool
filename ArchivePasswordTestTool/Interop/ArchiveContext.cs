@@ -406,10 +406,23 @@ namespace ArchivePasswordTestTool
             {
                 if (Info.IsHeaderEncryption)
                 {
-                    // header 加密压缩包：Open 阶段即验证密码。
-                    // S_OK = header 解密成功（密码正确）；S_FALSE 或其它 = 密码错误/解析失败。
-                    // 不能用 FileCount 判定——错误密码打开时拿不到 items，FileCount 可能是 0。
-                    return _openResult == 0;
+                    // header 加密压缩包：Open 阶段即验密码。
+                    // 但 <b>只看 Open 的返回值不够</b>：7-Zip 对错误密码有时也返回 S_OK，
+                    // 只是把解不出的加密头当成「归档到此结束」——实测（7z.exe 交叉验证）会打印
+                    // 「Unexpected end of archive / There are data after the end of archive」，
+                    // 且 Blocks / 条目数为 0。若只信 S_OK，这个错误密码就被报成「找到密码」，
+                    // 而这是最危险的失效方向（用户拿到一个错的结论）。
+                    //
+                    // 因此要求「Open 成功」<b>且</b>「真有可读条目」：
+                    // 正确密码能解出条目表，错误密码得到 0 条。
+                    // 不能用共享 Info.FileCount —— 它由无密码探测填充，带密码重开时不会更新；
+                    // 必须现场查这次打开的结果。
+                    if (_openResult != 0)
+                    {
+                        return false;
+                    }
+
+                    return archive.GetNumberOfItems(out uint items) >= 0 && items > 0;
                 }
 
                 // 未显式指定时复用 Info 上预计算的索引（每次密码测试都新建数组纯属浪费）

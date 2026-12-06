@@ -180,15 +180,13 @@ public sealed class TestDataFixture
         CreateIfMissing("SecretSfxHeader.exe",
             p => RunSevenZip($"a -y -sfx -mhe=on \"{p}\" \"{payload}\" -p{CorrectPassword}"));
 
-        // 压缩编码 + 仅数据加密：单文件、明文头，编码链恰为 [AES, 压缩器]。
-        // 这三种是「压缩流结构快筛」的验收样本；载荷用可压缩文本，避免编码器走未压缩块。
-        string textPayload = TextPayloadPath;
+        // 压缩编码 + 仅数据加密：单文件、明文头，编码链恰为 [AES, LZMA1]。
+        // 保留它是因为 <c>LzmaStructuralGateTests</c> 需要一份「真实归档里的 LZMA1 打包流」
+        // 来验证 LzmaDecoder.TryValidatePrefix（在线共享文档 §6.5.1 的结构判据）。
+        // 本地快筛已不再使用 LZMA1/LZMA2/BZip2 判据（无性能收益，见 DEVELOPMENT.md），
+        // 因此不再生成 LZMA2 / BZip2 样本。
         CreateIfMissing("SecretLzma1.7z",
-            p => RunSevenZip($"a -y -m0=lzma -mx=5 \"{p}\" \"{textPayload}\" -p{CorrectPassword}"));
-        CreateIfMissing("SecretLzma2.7z",
-            p => RunSevenZip($"a -y -m0=lzma2 -mx=5 \"{p}\" \"{textPayload}\" -p{CorrectPassword}"));
-        CreateIfMissing("SecretBzip2.7z",
-            p => RunSevenZip($"a -y -m0=bzip2 -mx=5 \"{p}\" \"{textPayload}\" -p{CorrectPassword}"));
+            p => RunSevenZip($"a -y -m0=lzma -mx=5 \"{p}\" \"{TextPayloadPath}\" -p{CorrectPassword}"));
     }
 
     /// <summary>

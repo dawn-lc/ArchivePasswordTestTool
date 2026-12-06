@@ -4,11 +4,17 @@ using ArchivePasswordTestTool.Proof;
 namespace ArchivePasswordTestTool.Tests;
 
 /// <summary>
-/// 实测 LZMA1 结构与 LZMA2 块头作为密码判据的强度。
+/// 实测 LZMA1 结构语法作为密码判据的强度。
 /// <para>
-/// 问题背景：7z 数据加密 + LZMA1 / PPMd 的首块只有一个前导 <c>0x00</c>（8 位），
+/// 背景：7z 数据加密 + LZMA1 的首块只有一个前导 <c>0x00</c>（8 位），
 /// 因此在线共享把它列为「不接受」。一个自然的猜想是「LZMA 语法本身约束很强，
 /// 把解码器当成语法校验器就能补足位数」。这一条用随机字节实测，而不是估算。
+/// </para>
+/// <para>
+/// <b>这个判据只服务于在线共享的论证，不用于本地快筛</b>。本地快筛曾经用过它，
+/// 实测性能是 1.1×（错误密码在首个压缩块就违反语法，7-Zip 自己也会立即退出），
+/// 属于纯粹的开销，因此已从快筛中移除。docs/DEVELOPMENT.md 的「快速判错的适用边界」记录了这条决策；
+/// 保留下面的实测是为了让在线文档里的位数主张可复现。
 /// </para>
 /// <para>
 /// 判据强度的含义是「随便一个错密码能通过的概率」，唯一可靠的得到方式就是拿随机数据去撞。
@@ -162,7 +168,7 @@ public sealed class LzmaStructuralGateTests(ITestOutputHelper output)
             "真实归档的首块必须通过结构校验");
     }
 
-    /// <summary>派生 7zAES 密钥并解密打包流首块（与 <see cref="SevenZipCompressedProbe"/> 同一套 API）</summary>
+    /// <summary>派生 7zAES 密钥并解密打包流首块（与在线共享验证器同一套 API）</summary>
     private static bool TryDecryptFirstBlock(string archivePath, string password, SevenZipStoreLayout layout, out byte[] plain)
     {
         plain = [];

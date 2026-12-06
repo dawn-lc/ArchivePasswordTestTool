@@ -413,8 +413,7 @@ namespace ArchivePasswordTestTool
         /// </para>
         /// </summary>
         /// <param name="estimate">完整复核的预估耗时</param>
-        /// <param name="signatureBased">判据是否依赖文件名签名（决定「可能漏」的理由文案）</param>
-        public static void WriteFastFilterExhausted(TimeSpan estimate, bool signatureBased)
+        public static void WriteFastFilterExhausted(TimeSpan estimate)
         {
             var options = new Grid();
             _ = options.AddColumn();
@@ -426,14 +425,10 @@ namespace ArchivePasswordTestTool
                 $"[grey]{Escape(Resources.FastFilterExhaustedSkip)}[/]",
                 $"[grey]{Escape(Resources.FastFilterExhaustedSkipCost)}[/]");
 
-            string reason = signatureBased
-                ? Resources.FastFilterExhaustedReason
-                : Resources.FastFilterExhaustedReasonHeader;
-
             var content = new Rows(
                 new Markup($"[white]{Escape(Resources.FastFilterExhaustedLead)}[/]"),
                 new Markup(string.Empty),
-                new Markup($"[grey]{Escape(reason)}[/]"),
+                new Markup($"[grey]{Escape(Resources.FastFilterExhaustedReason)}[/]"),
                 new Markup(string.Empty),
                 options);
 

@@ -230,11 +230,8 @@ namespace ArchivePasswordTestTool
                 else if (fastProbe is not null)
                 {
                     // 明确告知走的是"只派生密钥、不解包"的路径：此时"未找到"的语义
-                    // 依赖判据，用户需要知道这个前提。签名型与头部自校验型的判据来源不同，
-                    // 文案必须分开（前者依赖扩展名推断，后者与文件名无关）
-                    Ui.WriteWarning(fastProbe.IsSignatureBased
-                        ? string.Format(Resources.FastFilterActive, fastProbe.ContentFormat)
-                        : Resources.FastFilterActiveHeader);
+                    // 依赖判据，用户需要知道这个前提
+                    Ui.WriteWarning(string.Format(Resources.FastFilterActive, fastProbe.ContentFormat));
                     RunFastFilter(options.SevenZipDllPath, archiveInfo, dictionary, fastProbe, fastParallelism);
 
                     // 快筛按签名否决了全部候选：结论依赖「正确密码解出的首块必然匹配已知格式」，
@@ -243,8 +240,7 @@ namespace ArchivePasswordTestTool
                     {
                         // 复核没做的活，「未找到」就只是快筛的结论，不是终局：
                         // 结果面板必须把这一点说出来，否则等于把不确定当确定报给用户
-                        signatureFiltered = !TryFallbackToFullDecode(
-                            options, archiveInfo, onlinePassword, fastProbe.IsSignatureBased);
+                        signatureFiltered = !TryFallbackToFullDecode(options, archiveInfo, onlinePassword);
                     }
                 }
                 else
@@ -563,7 +559,7 @@ namespace ArchivePasswordTestTool
         /// </para>
         /// </summary>
         /// <returns>是否真的执行了完整复核。返回 false 表示「未找到」这个结论仍只来自签名比对。</returns>
-        private bool TryFallbackToFullDecode(Options options, ArchiveInfo archiveInfo, string? onlinePassword, bool signatureBased)
+        private bool TryFallbackToFullDecode(Options options, ArchiveInfo archiveInfo, string? onlinePassword)
         {
             TimeSpan estimate = CostEstimate.Estimate(dictionaryCount, archiveInfo.FailurePathBytes);
 
@@ -580,7 +576,7 @@ namespace ArchivePasswordTestTool
             else if (interactive)
             {
                 // 先摆出「为什么可能漏 / 两个选项各自代价」，再问。单句询问无法支撑这个决定
-                Ui.WriteFastFilterExhausted(estimate, signatureBased);
+                Ui.WriteFastFilterExhausted(estimate);
                 proceed = InteractivePrompts.ConfirmSingleKey(
                     $"[yellow]{Ui.Escape(Resources.FallbackFullDecodePrompt)}[/]", defaultYes: false);
             }

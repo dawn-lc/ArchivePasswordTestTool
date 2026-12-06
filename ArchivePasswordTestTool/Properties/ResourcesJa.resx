@@ -403,12 +403,6 @@
   <data name="FastFilterActive" xml:space="preserve">
     <value>アーカイブ内ファイルの拡張子から内容を {0} と想定して高速フィルターを有効にしました：先頭ブロックのみ復号してシグネチャと照合し、一致した候補は 7-Zip で完全に確認します。</value>
   </data>
-  <data name="FastFilterActiveHeader" xml:space="preserve">
-    <value>高速フィルターは暗号化データ自身の構造（暗号化ヘッダーのチェックサム、圧縮ストリーム、またはパスワード検証値）を検証し、ファイル名には依存しません。一致した候補は引き続き 7-Zip で完全に確認します。</value>
-  </data>
-  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
-    <value>高速フィルターが検証するのはファイル內容ではなく暗号化構造自身です。この判定は特殊なアーカイブでは誤る可能性があります（確率は極めて低いもののゼロではありません）。完全復号で確定できます。</value>
-  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>高速フィルターが全パスワードを除外しました</value>
   </data>

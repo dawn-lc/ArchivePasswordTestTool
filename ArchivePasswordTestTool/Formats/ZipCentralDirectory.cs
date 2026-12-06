@@ -134,6 +134,7 @@ namespace ArchivePasswordTestTool
                         HeaderOffset = signatureOffset + localHeaderOffset,
                         HeaderLength = headerLength,
                         Aes = aes,
+                        SizesFromCentralDirectory = true,
                     });
                 }
 

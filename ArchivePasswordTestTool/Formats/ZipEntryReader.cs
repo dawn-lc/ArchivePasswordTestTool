@@ -26,11 +26,18 @@ namespace ArchivePasswordTestTool
     }
 
     /// <summary>
-    /// 一个 ZIP 本地文件头对应的条目。
+    /// 一个 ZIP 条目。
     /// <para>
-    /// 只解析<b>本地文件头</b>，不读中央目录：本地头里有导出需要的全部字段（CRC、压缩后大小、
-    /// 数据偏移），而中央目录还要额外处理分卷与 ZIP64。代价是<b>不使用 data descriptor 的条目</b>
-    /// （本地头里的 CRC 与大小都写 0）必须跳过——这不是「解码失败」，而是「这条目无法确定数据边界」。
+    /// 字段可能来自两处，而两者的可信度不同：
+    /// <list type="bullet">
+    /// <item><b>中央目录</b>（首选，见 <see cref="ZipCentralDirectory"/>）：CRC、压缩后/原始大小、
+    /// DOS 时间都是权威值，data descriptor 与 ZIP64 占位已在那边解析完。此时
+    /// <see cref="SizesFromCentralDirectory"/> 为真。</item>
+    /// <item><b>本地头顺序扫描</b>（中央目录被裁掉时的回退）：这是历史实现，两边都有真实字段时可用，
+    /// 但 data descriptor 条目的大小是 0、ZIP64 条目是 <c>0xFFFFFFFF</c> 占位，
+    /// 数据边界不可知。此时 <see cref="SizesFromCentralDirectory"/> 为假。</item>
+    /// </list>
+    /// 消费方必须看这个标志，不能假定字段一定可信。
     /// </para>
     /// </summary>
     internal sealed class ZipEntry
@@ -63,6 +70,17 @@ namespace ArchivePasswordTestTool
 
         /// <summary>WinZip AES 参数；普通条目为 <see langword="null"/></summary>
         public ZipAesInfo? Aes { get; init; }
+
+        /// <summary>
+        /// CRC 与大小是否取自中央目录（权威值）。
+        /// <para>
+        /// 为真时 <see cref="Crc32"/> / <see cref="PackedSize"/> / <see cref="UnpackedSize"/> /
+        /// <see cref="DosTime"/> 都是真实值，即便条目同时置了 data descriptor 标志；
+        /// 为假（本地头扫描的回退路径）时，data descriptor 条目的大小是 0、ZIP64 是占位值，
+        /// 因而不能拿来算数据边界。
+        /// </para>
+        /// </summary>
+        public bool SizesFromCentralDirectory { get; init; }
 
         public bool IsEncrypted => (Flags & FlagEncrypted) != 0;
 

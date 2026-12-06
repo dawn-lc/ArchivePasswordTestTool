@@ -403,12 +403,6 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
   <data name="FastFilterActive" xml:space="preserve">
     <value>Le filtre rapide attend un contenu {0} d'après l'extension de l'entrée : seul le premier bloc est déchiffré et comparé aux signatures de format, et toute correspondance est confirmée par un test 7-Zip complet.</value>
   </data>
-  <data name="FastFilterActiveHeader" xml:space="preserve">
-    <value>Le filtre rapide vérifie la structure propre aux données chiffrées (somme de contrôle d'en-tête chiffré, flux de compression ou vérificateur de mot de passe), sans dépendre des noms de fichiers. Toute correspondance est ensuite confirmée par un test 7-Zip complet.</value>
-  </data>
-  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
-    <value>Le filtre rapide contrôle la structure chiffrée elle-même, pas le contenu du fichier. Ce critère peut se tromper sur une archive inhabituelle (très improbable, mais pas impossible). Un déchiffrement complet tranche.</value>
-  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>Le filtre rapide a tout rejeté</value>
   </data>

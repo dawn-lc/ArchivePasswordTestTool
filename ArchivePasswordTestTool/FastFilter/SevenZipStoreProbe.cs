@@ -109,8 +109,8 @@ namespace ArchivePasswordTestTool
                 return null;
             }
 
-            // 只处理 Copy（不压缩）编码：判据是「解密后首块等于文件格式签名」，
-            // 压缩编码的密文完全没有这个性质，由 SevenZipCompressedProbe 负责
+            // 只处理 Copy（不压缩）编码：判据是「解密后首块等于文件格式签名」。
+            // 压缩编码的密文完全没有这个性质，那个形态不做快筛——实测无性能收益。
             if (!layout.IsCopyContent)
             {
                 return null;

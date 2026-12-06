@@ -17,10 +17,15 @@ namespace ArchivePasswordTestTool.Hashcat
     /// <para>
     /// 明确不支持（不是「猜」）：
     /// <list type="number">
-    /// <item>使用 <b>data descriptor</b> 的条目：本地头里 CRC 与大小都是 0，数据边界不可知。</item>
     /// <item><b>AE-1</b>：认证码是对<b>明文</b>算的，没有密码拿不到明文；只有 AE-2（对密文认证）可导出。</item>
-    /// <item>ZIP64 条目：大小字段被 <c>0xFFFFFFFF</c> 占位，真实值在 extra 里，暂不解析。</item>
+    /// <item>压缩方法不是 Store / Deflate 的加密条目。</item>
+    /// <item>条目密文超过 hashcat 的 <c>MAX_DATA</c>。</item>
     /// </list>
+    /// </para>
+    /// <para>
+    /// <b>data descriptor 与 ZIP64 是支持的</b>：两者的困难都在「拿不到真实大小」，而
+    /// <see cref="ZipCentralDirectory"/> 已经从中央目录解出了权威值。只有退回本地头顺序扫描
+    /// （中央目录被裁掉）时它们才不可用，此时 <see cref="ZipEntry.SizesFromCentralDirectory"/> 为假。
     /// </para>
     /// </summary>
     internal static class ZipHashExporter
@@ -48,7 +53,7 @@ namespace ArchivePasswordTestTool.Hashcat
             {
                 return HashcatExport.Unsupported(
                     HashcatUnsupportedReason.StructureUnreadable,
-                    "ZIP 本地文件头解析失败（结构异常、中央目录或 data descriptor 位于首个条目之前）。");
+                    "ZIP 中央目录与本地文件头都没有可用的加密条目（结构异常，或本地头位于首个条目之前）。");
             }
 
             ZipEntry? bestAes = null;
@@ -69,17 +74,23 @@ namespace ArchivePasswordTestTool.Hashcat
 
                 sawEntry = true;
 
-                if (entry.HasDataDescriptor)
+                // 数据边界是否可信：中央目录给出的 CRC、大小、DOS 时间都是权威值
+                // （data descriptor 与 ZIP64 占位都已在 ZipCentralDirectory 解析完）。
+                // 只有退回「本地头顺序扫描」时，那两种形态才真的拿不到边界——
+                // 此时大小是 0 或 0xFFFFFFFF 占位，继续算下去会得到错位的密文。
+                if (!entry.SizesFromCentralDirectory)
                 {
-                    sawDescriptor = true;
-                    continue;
-                }
+                    if (entry.HasDataDescriptor)
+                    {
+                        sawDescriptor = true;
+                        continue;
+                    }
 
-                // ZIP64：本地头里的大小字段是占位值，数据边界不可知
-                if (entry.PackedSize == uint.MaxValue || entry.UnpackedSize == uint.MaxValue)
-                {
-                    sawZip64 = true;
-                    continue;
+                    if (entry.PackedSize == uint.MaxValue || entry.UnpackedSize == uint.MaxValue)
+                    {
+                        sawZip64 = true;
+                        continue;
+                    }
                 }
 
                 if (entry.Aes is { } aes)
@@ -170,14 +181,14 @@ namespace ArchivePasswordTestTool.Hashcat
             {
                 return HashcatExport.Unsupported(
                     HashcatUnsupportedReason.StructureUnreadable,
-                    "ZIP 使用 data descriptor：本地头里没有 CRC 与大小，无法确定加密数据边界。");
+                    "ZIP 使用 data descriptor，且中央目录不可用，无法确定加密数据边界。");
             }
 
             if (sawZip64)
             {
                 return HashcatExport.Unsupported(
                     HashcatUnsupportedReason.StructureUnreadable,
-                    "ZIP64 条目的大小字段在 extra 记录里，暂不解析。");
+                    "ZIP64 条目的大小字段在 extra 记录里，且中央目录不可用，无法确定加密数据边界。");
             }
 
             if (sawUnsupportedMethod)

@@ -84,6 +84,43 @@ public sealed class ZipCentralDirectoryTests
     }
 
     /// <summary>
+    /// ZIP64 条目的大小字段是 <c>0xFFFFFFFF</c> 占位，真值在 <c>0x0001</c> extra 里。
+    /// 解析器必须解出真值，且不能把占位值当大小（那样会算出负数或读到文件尾之外）。
+    /// </summary>
+    [Fact]
+    public void Zip64EntryGetsRealSizesFromCentralDirectory()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"ApttZip64{Guid.NewGuid():N}.zip");
+        byte[] plaintext = CreateMp4LikePlaintext();
+
+        try
+        {
+            Zip64ArchiveWriter.CreateZip64StoredCrypto(path, "Sample.mp4", plaintext, PasswordBytes);
+
+            using var stream = File.OpenRead(path);
+            List<ZipEntry> entries = ZipEntryReader.ReadEntries(stream, signatureOffset: 0);
+
+            ZipEntry entry = Assert.Single(entries);
+
+            Assert.True(entry.SizesFromCentralDirectory, "ZIP64 的真值只能来自中央目录，标志必须为真");
+            Assert.Equal(plaintext.Length, entry.UnpackedSize);
+            Assert.Equal(ZipCryptoCipher.HeaderLength + plaintext.Length, entry.PackedSize);
+            Assert.NotEqual(0u, entry.Crc32);
+
+            // 数据区起点 + 大小必须正好落在中央目录之前，多一字节少一字节都说明 extra 解错了
+            Assert.True(entry.DataOffset + entry.PackedSize <= stream.Length);
+            stream.Position = entry.DataOffset + entry.PackedSize;
+            Span<byte> next = stackalloc byte[4];
+            Assert.Equal(next.Length, stream.ReadAtLeast(next, next.Length, throwOnEndOfStream: false));
+            Assert.Equal(0x02014B50u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(next));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
     /// 没有中央目录时（包被裁掉尾部）仍能退回本地头顺序扫描——不能因为新路径而丢掉旧能力。
     /// </summary>
     [Fact]

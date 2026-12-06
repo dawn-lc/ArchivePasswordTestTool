@@ -1,3 +1,4 @@
+using System.Text;
 using ArchivePasswordTestTool.Hashcat;
 
 namespace ArchivePasswordTestTool.Tests;
@@ -106,5 +107,76 @@ public sealed class ZipHashExportTests
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>
+    /// data descriptor 条目必须能导出：本地头里的大小是 0，但中央目录给了权威值。
+    /// <para>
+    /// 这里验证的是「不因为 bit 3 就拒收」，字段正确性由 <see cref="HashcatCalibrationTests"/> 里的
+    /// 真 hashcat 标定负责——字段错位时本测试照样通过。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void DataDescriptorEntryIsExported()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"aptt-descriptor-{Guid.NewGuid():N}.zip");
+        byte[] plaintext = CreatePayload();
+
+        try
+        {
+            Infrastructure.ZipCryptoArchiveWriter.CreateStoredCryptoWithDescriptor(
+                path, "probe.bin", plaintext, Encoding.ASCII.GetBytes("Correct123!"));
+
+            using var stream = File.OpenRead(path);
+            HashcatExport export = ZipHashExporter.TryExport(stream, 0);
+
+            Assert.True(export.IsSupported, export.Detail);
+            Assert.Equal(HashcatMode.ZipStored, export.Mode);
+            AssertCipherMatchesPackedSize(export);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>ZIP64 条目同理：<c>0xFFFFFFFF</c> 占位已由中央目录的 <c>0x0001</c> extra 解出真值</summary>
+    [Fact]
+    public void Zip64EntryIsExported()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"aptt-zip64-{Guid.NewGuid():N}.zip");
+        byte[] plaintext = CreatePayload();
+
+        try
+        {
+            Infrastructure.Zip64ArchiveWriter.CreateZip64StoredCrypto(
+                path, "probe.bin", plaintext, Encoding.ASCII.GetBytes("Correct123!"));
+
+            using var stream = File.OpenRead(path);
+            HashcatExport export = ZipHashExporter.TryExport(stream, 0);
+
+            Assert.True(export.IsSupported, export.Detail);
+            Assert.Equal(HashcatMode.ZipStored, export.Mode);
+            AssertCipherMatchesPackedSize(export);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static byte[] CreatePayload()
+        => Enumerable.Range(0, 2048).Select(v => (byte)(v * 7 + 3)).ToArray();
+
+    /// <summary>压缩后大小字段与实际写出的密文长度必须一致，否则 hashcat 会按错长度切数据</summary>
+    private static void AssertCipherMatchesPackedSize(HashcatExport export)
+    {
+        string body = export.HashLine!["$pkzip2$".Length..^"*$/pkzip2$".Length];
+        string[] fields = body.Split('*');
+
+        int compressedLength = Convert.ToInt32(fields[4], 16);
+
+        Assert.Equal(compressedLength * 2, fields[13].Length);
+        Assert.Equal(fields[4], fields[10]);
     }
 }

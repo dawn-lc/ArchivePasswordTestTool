@@ -403,12 +403,6 @@
   <data name="FastFilterActive" xml:space="preserve">
     <value>快速筛选按归档内文件的扩展名期望内容为 {0}：只解密首块比对签名，命中者仍由 7-Zip 完整确认。</value>
   </data>
-  <data name="FastFilterActiveHeader" xml:space="preserve">
-    <value>快速筛选逐条校验加密数据自身的结构（加密头校验值、压缩流结构或密码校验值），不依赖文件名；命中者仍由 7-Zip 完整确认。</value>
-  </data>
-  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
-    <value>快速筛选校验的是加密结构自身的校验值，而不是文件内容。这类判据在特殊归档上可能失准（概率极低但非零），完整解密可以给出确定结论。</value>
-  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>快速筛选否决了全部密码</value>
   </data>

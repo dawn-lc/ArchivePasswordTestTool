@@ -24,6 +24,22 @@ internal static class ToolRunner
         string archivePath,
         params (string Name, string Value)[] env)
     {
+        var (exitCode, output, _) = RunTimed(dictPath, archivePath, env);
+        return (exitCode, output);
+    }
+
+    /// <summary>
+    /// 与 <see cref="Run"/> 相同，额外返回墙钟耗时。
+    /// <para>
+    /// 性能测量必须用同一条启动路径，否则测的就不是用户会跑的东西；
+    /// 但把计时塞进 <see cref="Run"/> 会迫使所有普通测试都处理一个用不到的字段。
+    /// </para>
+    /// </summary>
+    public static (int ExitCode, string Output, double Seconds) RunTimed(
+        string dictPath,
+        string archivePath,
+        params (string Name, string Value)[] env)
+    {
         var startInfo = new ProcessStartInfo(TestPaths.MainExePath)
         {
             UseShellExecute = false,
@@ -49,13 +65,17 @@ internal static class ToolRunner
         // 关闭后台更新检查：测试不该依赖网络
         startInfo.Environment["APTT_NO_UPGRADE_CHECK"] = "1";
 
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
         using var process = Process.Start(startInfo);
         Assert.NotNull(process);
 
-        string stdout = process!.StandardOutput.ReadToEnd();
-        string stderr = process.StandardError.ReadToEnd();
+        // 两个流都必须持续消费：任一管道写满都会让子进程阻塞，测出的时间就不再是计算时间
+        var stdoutTask = process!.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
+        watch.Stop();
 
-        return (process.ExitCode, stdout + stderr);
+        return (process.ExitCode, stdoutTask.Result + stderrTask.Result, watch.Elapsed.TotalSeconds);
     }
 }
