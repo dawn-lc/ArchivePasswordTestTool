@@ -207,14 +207,17 @@ public sealed class EndToEndTests(TestDataFixture fx, ITestOutputHelper output)
     }
 
     /// <summary>
-    /// GBK 编码的中文密码字典必须能正常破解。
+    /// 非 UTF-8 的本地编码中文密码字典必须能正常破解。
     /// <para>
-    /// 缺陷背景：字典编码曾硬定为 UTF-8，GBK 密码本（简中 Windows 记事本另存为 ANSI
-    /// 的默认结果）整份读成乱码，密码就在字典里也必然报"未找到"。
+    /// 缺陷背景：字典编码曾硬定为 UTF-8，非 UTF-8 密码本（记事本「另存为 ANSI」的默认结果）
+    /// 整份读成乱码，密码就在字典里也必然报"未找到"。
     /// 本用例同时覆盖两件事：编码探测生效，以及重定向输出为 UTF-8（能断言回中文密码）。
     /// </para>
+    /// <para>
+    /// 仅在运行机器使用 CP936 时才有意义：字节本身不带标记，解出的文本完全取决于 ANSI 代码页。
+    /// </para>
     /// </summary>
-    [Fact]
+    [AnsiCodePageFact(936)]
     public void GbkDictionaryFindsChinesePassword()
     {
         const string Password = "中文密碼测试";
@@ -421,7 +424,7 @@ public sealed class EndToEndTests(TestDataFixture fx, ITestOutputHelper output)
     }
 
     /// <summary>
-    /// 强制走内嵌 7z.dll（跳过本机已安装的 7-Zip），验证「没装 7-Zip 也能用」这条链路。
+    /// 强制走内嵌 7z.dll（跳过已安装的 7-Zip），验证「没装 7-Zip 也能用」这条链路。
     /// <para>
     /// 判据全部语言无关：exit 0 + 命中 ASCII 密码，说明解压出来的 dll 真的能加载并破解；
     /// 若提取失败，程序会走「7z.dll not found」分支 exit 1，此用例立刻红。

@@ -6,7 +6,7 @@ using System.Diagnostics;
 namespace ArchivePasswordTestTool
 {
     /// <summary>
-    /// 本机 7-Zip 环境的定位与 7z.dll 初始化
+    /// 本地 7-Zip 环境的定位与 7z.dll 初始化
     /// </summary>
     internal static class SevenZip
     {

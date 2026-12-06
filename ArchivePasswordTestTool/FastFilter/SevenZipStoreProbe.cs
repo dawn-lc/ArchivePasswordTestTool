@@ -78,7 +78,7 @@ namespace ArchivePasswordTestTool
         /// <param name="info">已探测的归档信息（必须来自真实打开成功的归档）</param>
         public static SevenZipStoreProbe? TryCreate(string archivePath, ArchiveInfo info)
         {
-            // 只处理 7z：RAR5 有 PswCheck、ZipCrypto 有独立探测器，都不需要本机制
+            // 只处理 7z：RAR5 有 PswCheck、ZipCrypto 有独立探测器，都不需要这套机制
             if (info.Type != SevenZipGuids.CLSID_CFormat7z)
             {
                 return null;
@@ -105,6 +105,13 @@ namespace ArchivePasswordTestTool
 
             SevenZipStoreLayout? layout = SevenZipHeaderReader.TryRead(archivePath, signatureOffset);
             if (layout is null)
+            {
+                return null;
+            }
+
+            // 只处理 Copy（不压缩）编码：判据是「解密后首块等于文件格式签名」，
+            // 压缩编码的密文完全没有这个性质，由 SevenZipCompressedProbe 负责
+            if (!layout.IsCopyContent)
             {
                 return null;
             }

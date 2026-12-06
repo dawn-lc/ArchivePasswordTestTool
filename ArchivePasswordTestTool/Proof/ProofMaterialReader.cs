@@ -22,20 +22,9 @@ namespace ArchivePasswordTestTool.Proof
         /// <summary>RAR4 单个头部的合理长度上限（防御畸形文件把窗口撑爆）</summary>
         private const int Rar4MaxHeaderSize = 0x10000;
 
-        /// <summary>RAR5 单个头部的合理长度上限</summary>
-        private const int Rar5MaxHeaderSize = 0x10000;
-
-        /// <summary>ZIP 本地文件头的固定部分</summary>
-        private const int ZipLocalHeaderSize = 30;
-
         private static readonly byte[] Signature7z = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
         private static readonly byte[] SignatureRar4 = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
         private static readonly byte[] SignatureRar5 = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
-
-        private const uint ZipLocalFileHeaderSignature = 0x04034B50;
-        private const ushort ZipFlagEncrypted = 0x0001;
-        private const ushort ZipFlagDataDescriptor = 0x0008;
-        private const ushort ZipExtraAes = 0x9901;
 
         private const ushort Rar4MainHeaderType = 0x73;
         private const ushort Rar4FileHeaderType = 0x74;
@@ -46,17 +35,8 @@ namespace ArchivePasswordTestTool.Proof
         private const ushort Rar4FileFlagLongBlock = 0x8000;
         private const ushort Rar4FileFlagSplit = 0x0003;
 
-        private const byte Rar5HeadEnd = 5;
-        private const byte Rar5HeadMain = 1;
-        private const byte Rar5HeadFile = 2;
-        private const byte Rar5HeadCrypt = 4;
-        private const int Rar5CryptSaltSize = 16;
+        /// <summary>RAR5 加密头块之后的「16 IV + 16 密文」窗口长度用到的常量</summary>
         private const int Rar5CryptIvSize = 16;
-        private const int Rar5CryptPswCheckSize = 8;
-        private const int Rar5CryptCsumSize = 4;
-
-        /// <summary>加密记录里的 <c>kdfCount</c> 上限：与服务端同一常量（§6.4）</summary>
-        private const int Rar5MaxKdfCount = 24;
 
         /// <summary>
         /// 提取材料。<paramref name="formatType"/> 与 <paramref name="signatureOffset"/> 来自
@@ -247,20 +227,15 @@ namespace ArchivePasswordTestTool.Proof
             for (int guard = 0; guard < 64; guard++)
             {
                 long headerStart = position;
-                if (!TryReadRar5Header(stream, headerStart, out Rar5Header header))
+                if (!Rar5HeaderReader.TryReadHeader(stream, headerStart, out Rar5Header header))
                 {
                     return null;
                 }
 
                 switch (header.Type)
                 {
-                    case Rar5HeadCrypt:
+                    case Rar5HeaderReader.HeadCrypt:
                         {
-                            if (!TryValidateRar5CryptFields(header.Body))
-                            {
-                                return null;
-                            }
-
                             // 主头明文只有 16 字节（含 CRC），所以第一个加密头块就是它：取 16 IV + 16 密文
                             byte[] ivAndCipher = ReadExactly(stream, headerStart + header.TotalSize, Rar5CryptIvSize * 2);
                             if (ivAndCipher.Length != Rar5CryptIvSize * 2)
@@ -273,15 +248,15 @@ namespace ArchivePasswordTestTool.Proof
                             return ProofMaterial.TryCreate(ProofFormat.Rar5, hpHeader, []);
                         }
 
-                    case Rar5HeadMain:
+                    case Rar5HeaderReader.HeadMain:
                         mainHeader = header.Raw;
                         position = headerStart + header.TotalSize;
                         break;
 
-                    case Rar5HeadFile:
+                    case Rar5HeaderReader.HeadFile:
                         {
                             position = headerStart + header.TotalSize;
-                            if (TryFindRar5CryptExtra(header.Extra))
+                            if (Rar5HeaderReader.TryFindCryptRecord(header.Extra, out _))
                             {
                                 if (mainHeader is null)
                                 {
@@ -307,7 +282,7 @@ namespace ArchivePasswordTestTool.Proof
                             break;
                         }
 
-                    case Rar5HeadEnd:
+                    case Rar5HeaderReader.HeadEnd:
                         return null;
 
                     default:
@@ -324,284 +299,54 @@ namespace ArchivePasswordTestTool.Proof
             return null;
         }
 
-        private readonly struct Rar5Header
-        {
-            public required byte Type { get; init; }
-
-            /// <summary>整块字节（4 字节 CRC + 长度 vint + 头体），可直接拼进 <c>header</c></summary>
-            public required byte[] Raw { get; init; }
-
-            /// <summary>头体（不含 4 字节 CRC 与长度 vint）</summary>
-            public required byte[] Body { get; init; }
-
-            /// <summary>extra 区字节（<c>HFL_EXTRA</c> 未置时为空）</summary>
-            public required byte[] Extra { get; init; }
-
-            public required bool HasDataSize { get; init; }
-
-            public required long DataSize { get; init; }
-
-            /// <summary>整块长度（CRC + 长度字段 + 头体），不含数据区</summary>
-            public required long TotalSize { get; init; }
-        }
-
-        private static bool TryReadRar5Header(Stream stream, long headerStart, out Rar5Header header)
-        {
-            header = default;
-
-            // 先读 7 字节：4 字节 CRC + 至少 1 字节长度 + 至少 2 字节（类型、flags）
-            if (!TryReadHeader(stream, headerStart, 7, out byte[] probe))
-            {
-                return false;
-            }
-
-            int cursor = 4;
-            if (!TryReadVint(probe, ref cursor, out ulong blockSize) || blockSize == 0 || blockSize > Rar5MaxHeaderSize)
-            {
-                return false;
-            }
-
-            int sizeBytes = cursor - 4;
-            long totalSize = 4L + sizeBytes + (long)blockSize;
-            if (totalSize > Rar5MaxHeaderSize + 16 || headerStart + totalSize > stream.Length)
-            {
-                return false;
-            }
-
-            byte[] raw = ReadExactly(stream, headerStart, (int)totalSize);
-            if (raw.Length != totalSize)
-            {
-                return false;
-            }
-
-            byte[] body = raw[(4 + sizeBytes)..];
-            int bodyCursor = 0;
-            if (!TryReadVint(body, ref bodyCursor, out ulong type) || type > byte.MaxValue)
-            {
-                return false;
-            }
-
-            if (!TryReadVint(body, ref bodyCursor, out ulong flags))
-            {
-                return false;
-            }
-
-            ulong extraSize = 0;
-            if ((flags & 0x0001) != 0 && !TryReadVint(body, ref bodyCursor, out extraSize))
-            {
-                return false;
-            }
-
-            ulong dataSize = 0;
-            if ((flags & 0x0002) != 0 && !TryReadVint(body, ref bodyCursor, out dataSize))
-            {
-                return false;
-            }
-
-            byte[] extra = [];
-            if (extraSize > 0)
-            {
-                if (extraSize > (ulong)body.Length)
-                {
-                    return false;
-                }
-
-                extra = body[(body.Length - (int)extraSize)..];
-            }
-
-            header = new Rar5Header
-            {
-                Type = (byte)type,
-                Raw = raw,
-                Body = body,
-                Extra = extra,
-                HasDataSize = (flags & 0x0002) != 0,
-                DataSize = (long)dataSize,
-                TotalSize = totalSize,
-            };
-
-            return true;
-        }
-
-        /// <summary>
-        /// 校验 <c>HEAD_CRYPT</c> 的头体：<c>version(vint) flags(vint) kdfCount(1) salt(16) [pswCheck(8) + csum(4)]</c>。
-        /// 归档加密头的头体<b>直接就是这些字段</b>，不再套 TLV。
-        /// </summary>
-        private static bool TryValidateRar5CryptFields(byte[] body)
-        {
-            int cursor = 0;
-            if (!TryReadVint(body, ref cursor, out ulong version) || version > 0xFF)
-            {
-                return false;
-            }
-
-            if (!TryReadVint(body, ref cursor, out ulong flags) || flags > 0xFF)
-            {
-                return false;
-            }
-
-            if (cursor >= body.Length)
-            {
-                return false;
-            }
-
-            byte kdfCount = body[cursor++];
-            if (kdfCount > Rar5MaxKdfCount)
-            {
-                return false;
-            }
-
-            int required = Rar5CryptSaltSize;
-            if ((flags & 0x01) != 0)
-            {
-                required += Rar5CryptPswCheckSize + Rar5CryptCsumSize;
-            }
-
-            return cursor + required <= body.Length;
-        }
-
-        /// <summary>
-        /// 在文件头的 extra 区里找加密记录（类型 <c>0x01</c>）并校验它的字段。
-        /// extra 是 TLV 序列：每条 <c>size(vint)</c>（含 size 与 type 字段自身）<c>+ type(vint) + 内容</c>。
-        /// </summary>
-        private static bool TryFindRar5CryptExtra(byte[] extra)
-        {
-            int cursor = 0;
-            while (cursor < extra.Length)
-            {
-                int recordStart = cursor;
-                if (!TryReadVint(extra, ref cursor, out ulong size)
-                    || size == 0
-                    || size > (ulong)(extra.Length - recordStart))
-                {
-                    return false;
-                }
-
-                int recordEnd = recordStart + (int)size;
-                if (!TryReadVint(extra, ref cursor, out ulong recordType))
-                {
-                    return false;
-                }
-
-                if (recordType == 0x01)
-                {
-                    return TryValidateRar5CryptFields(extra[cursor..recordEnd]);
-                }
-
-                cursor = recordEnd;
-            }
-
-            return false;
-        }
-
         // ---------------------------------------------------------------- ZIP
 
         private static ProofMaterial? ReadZip(Stream stream, long signatureOffset)
         {
-            long position = signatureOffset;
-
-            for (int guard = 0; guard < 4096; guard++)
+            // 走统一的条目读取器：它优先用中央目录，因此 data descriptor 与 ZIP64 条目也能定位。
+            // 原先这里自己顺序扫本地头，遇到 bit 3 或 0xFFFFFFFF 占位就只能放弃提交——
+            // 而这两类正是流式写入工具（浏览器下载、ZipArchive、Node.js 库）的默认行为
+            List<ZipEntry> entries = ZipEntryReader.ReadEntries(stream, signatureOffset);
+            if (entries.Count == 0)
             {
-                if (position + ZipLocalHeaderSize > stream.Length)
+                return null;
+            }
+
+            foreach (ZipEntry entry in entries)
+            {
+                if (!entry.IsEncrypted)
+                {
+                    continue;
+                }
+
+                // header 只放本地头：两端都按「30 + 文件名 + extra」读，长度由结构决定
+                if (entry.HeaderLength > ProofLimits.HeaderMaxBytes)
                 {
                     return null;
                 }
 
-                byte[] fixedPart = ReadExactly(stream, position, ZipLocalHeaderSize);
-                if (fixedPart.Length != ZipLocalHeaderSize
-                    || BinaryPrimitives.ReadUInt32LittleEndian(fixedPart) != ZipLocalFileHeaderSignature)
+                byte[] header = ReadExactly(stream, entry.HeaderOffset, entry.HeaderLength);
+                if (header.Length != entry.HeaderLength)
                 {
                     return null;
                 }
 
-                ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(fixedPart.AsSpan(6));
-                uint packedSize = BinaryPrimitives.ReadUInt32LittleEndian(fixedPart.AsSpan(18));
-                ushort nameLength = BinaryPrimitives.ReadUInt16LittleEndian(fixedPart.AsSpan(26));
-                ushort extraLength = BinaryPrimitives.ReadUInt16LittleEndian(fixedPart.AsSpan(28));
+                ProofFormat format = entry.Aes is not null ? ProofFormat.ZipAes : ProofFormat.ZipCrypto;
 
-                int headerLength = ZipLocalHeaderSize + nameLength + extraLength;
-                if (headerLength > ProofLimits.HeaderMaxBytes)
+                byte[] sample = ReadStreamSample(stream, entry.DataOffset, entry.PackedSize);
+
+                // §3.3：加密条目没有密文就验不了密码（ZipCrypto 至少还有 12 字节加密头，
+                // 所以正常情况下不会是空，这里只是把契约写死）
+                if (sample.Length == 0)
                 {
                     return null;
                 }
 
-                byte[] header = ReadExactly(stream, position, headerLength);
-                if (header.Length != headerLength)
-                {
-                    return null;
-                }
-
-                long dataOffset = position + headerLength;
-                bool hasDescriptor = (flags & ZipFlagDataDescriptor) != 0;
-                bool encrypted = (flags & ZipFlagEncrypted) != 0;
-
-                if (encrypted)
-                {
-                    ProofFormat format = HasZipAesExtra(header.AsSpan(ZipLocalHeaderSize + nameLength, extraLength))
-                        ? ProofFormat.ZipAes
-                        : ProofFormat.ZipCrypto;
-
-                    byte[] sample;
-                    if (hasDescriptor || packedSize == uint.MaxValue)
-                    {
-                        // 大小不可信（data descriptor）或 ZIP64：条目边界不可知，
-                        // 取「该点之后剩余的字节」的前 1056 字节，两端执行同一规则（§3.2）
-                        long remaining = stream.Length - dataOffset;
-                        sample = ReadStreamSample(stream, dataOffset, Math.Min(remaining, ProofLimits.SampleMaxBytes));
-                    }
-                    else
-                    {
-                        sample = ReadStreamSample(stream, dataOffset, packedSize);
-                    }
-
-                    // §3.3：加密条目没有密文就验不了密码（ZipCrypto 至少还有 12 字节加密头，
-                    // 所以正常情况下不会是空，这里只是把契约写死）
-                    if (sample.Length == 0)
-                    {
-                        return null;
-                    }
-
-                    return ProofMaterial.TryCreate(format, header, sample);
-                }
-
-                if (hasDescriptor || packedSize == uint.MaxValue)
-                {
-                    // 未加密条目又跳不过去：后面的条目定位不了，放弃
-                    return null;
-                }
-
-                position = dataOffset + packedSize;
+                return ProofMaterial.TryCreate(format, header, sample);
             }
 
             return null;
         }
-
-        private static bool HasZipAesExtra(ReadOnlySpan<byte> extra)
-        {
-            int cursor = 0;
-            while (cursor + 4 <= extra.Length)
-            {
-                ushort id = BinaryPrimitives.ReadUInt16LittleEndian(extra[cursor..]);
-                ushort size = BinaryPrimitives.ReadUInt16LittleEndian(extra[(cursor + 2)..]);
-                cursor += 4;
-
-                if (cursor + size > extra.Length)
-                {
-                    return false;
-                }
-
-                if (id == ZipExtraAes)
-                {
-                    return true;
-                }
-
-                cursor += size;
-            }
-
-            return false;
-        }
-
-        // ---------------------------------------------------------------- 公共工具
 
         /// <summary>
         /// 取一段流的样本：不超 1056 字节时整段照取；更长时取「前 1024 ‖ 末 32」（§3.2）。
@@ -667,56 +412,11 @@ namespace ArchivePasswordTestTool.Proof
             return bytes.Length == count;
         }
 
-        private static byte[] ReadExactly(Stream stream, long offset, int count)
-        {
-            if (count <= 0 || offset < 0 || offset >= stream.Length)
-            {
-                return [];
-            }
+        private static byte[] ReadExactly(Stream stream, long offset, int count) =>
+            Rar5HeaderReader.ReadExactly(stream, offset, count);
 
-            count = (int)Math.Min(count, stream.Length - offset);
-            byte[] buffer = new byte[count];
-            stream.Position = offset;
-
-            int total = 0;
-            while (total < count)
-            {
-                int read = stream.Read(buffer, total, count - total);
-                if (read <= 0)
-                {
-                    break;
-                }
-
-                total += read;
-            }
-
-            return total == count ? buffer : buffer[..total];
-        }
-
-        /// <summary>RAR5 的变长整数：低位在前，每字节最高位是继续标志（与小端补齐的字节序一致）</summary>
-        private static bool TryReadVint(byte[] source, ref int cursor, out ulong value)
-        {
-            value = 0;
-            int shift = 0;
-
-            while (cursor < source.Length)
-            {
-                byte current = source[cursor++];
-                value |= (ulong)(current & 0x7F) << shift;
-
-                if ((current & 0x80) == 0)
-                {
-                    return true;
-                }
-
-                shift += 7;
-                if (shift > 63)
-                {
-                    return false;
-                }
-            }
-
-            return false;
-        }
+        /// <summary>RAR5 的变长整数：与 <see cref="Rar5HeaderReader.TryReadVint"/> 同一实现（ZIP extra 也用同一套编码）</summary>
+        private static bool TryReadVint(byte[] source, ref int cursor, out ulong value) =>
+            Rar5HeaderReader.TryReadVint(source, ref cursor, out value);
     }
 }

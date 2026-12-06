@@ -231,7 +231,7 @@ public sealed class FallbackFullDecodeTests
     /// <para>
     /// 这是 CI 上实际失败的形态：Spectre 在 runner 上输出颜色，转义序列里的字母
     /// （<c>x</c>/<c>b</c>/<c>m</c>）会夹在标签与数字之间，把 <c>Tested␣␣␣3</c> 变成
-    /// <c>Testedm m3</c> 之类，正则随即失配。本地重定向不带 ANSI，所以只在本机测不出来。
+    /// <c>Testedm m3</c> 之类，正则随即失配。本地重定向不带 ANSI，所以只在本地测不出来。
     /// </para>
     /// </summary>
     [Fact]

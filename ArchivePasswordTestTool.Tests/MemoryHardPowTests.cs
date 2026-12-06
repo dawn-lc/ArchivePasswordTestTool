@@ -244,7 +244,7 @@ public sealed class MemoryHardPowTests(ITestOutputHelper output)
     /// Argon2 的切片内 lane 互不引用，所以这是唯一能靠并行拿收益的地方。实测确认过的三件事（对应注释只记结论，不保留一次性诊断代码）：
     /// </para>
     /// <list type="bullet">
-    /// <item>本机 <c>Parallel.For</c> 本身有 3.8x 加速，所以并行受限不可能是「宿主不能并行」。</item>
+    /// <item><c>Parallel.For</c> 本身有 3.8x 加速，所以并行受限不可能是「宿主不能并行」。</item>
     /// <item>同一块 2 GiB 内存，memset 464 ms（4409 MiB/s）、Argon2 单 lane 1977 ms、Argon2 4 lane 610 ms（3.24x）—— 首次触页不是瓶颈，填充计算才是。
     /// 所以后来把「建 Merkle 树」也并行化了，否则单线程建树（4M 叶子 × 1033 字节哈希）会比填充本身还贵。</item>
     /// <item>剩下那 1.78x 而不是 4x 的差距来自建树与建树前的那次遍历，不是填充。</item>
@@ -276,7 +276,7 @@ public sealed class MemoryHardPowTests(ITestOutputHelper output)
     /// <summary>
     /// 生产规模实测。只量一次并打印，供文档引用。
     /// <para>
-    /// 这里**没有**墙钟断言，是刻意的：耗时取决于机器与并发负载（本机独占 5.1 s，全量测试并行时实测过 24.6 s），
+    /// 这里**没有**墙钟断言，是刻意的：耗时取决于机器与并发负载（独占时 5.1 s，全量测试并行时实测过 24.6 s），
     /// 任何阈值都会在两者之间反复抖动。而它本来想拦的「参数被误改大」已由 <see cref="ProductionParametersMatchDocumentedValues"/> 精确锁死块数 / lane 数 / 抽查数。
     /// </para>
     /// </summary>
@@ -342,7 +342,7 @@ public sealed class MemoryHardPowTests(ITestOutputHelper output)
     /// 攻击者会**早停**：链上任何一步越界就放弃这次尝试。所以单次尝试的**期望**成本是 <c>p + s·Σf^k</c>（<c>p</c> = 改块 + 20 层路径 + y₀，<c>s</c> = 一步链），而不是固定跑满 <c>c</c> 步。这两项分开测，再解析求 <c>T(f) = f^(−c)·期望成本 = 1 小时</c> 的根——直接用固定成本估算会高估门槛。
     /// </para>
     /// <para>
-    /// 门槛结论依赖本机实测的 <c>p</c> / <c>s</c>：慢机器上链路更贵 ⇒ 同一小时预算下 <c>f</c> 更大 ⇒ 门槛更低，所以它是「记录本机数值」的基准而不是 CI 断言，标为重型用例。
+    /// 门槛结论依赖测试机实测的 <c>p</c> / <c>s</c>：慢机器上链路更贵 ⇒ 同一小时预算下 <c>f</c> 更大 ⇒ 门槛更低，所以它是「记录测试机数值」的基准而不是 CI 断言，标为重型用例。
     /// </para>
     /// </summary>
     [HeavyFact]

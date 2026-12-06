@@ -51,6 +51,7 @@ public sealed class TestDataFixture
             _ = Directory.CreateDirectory(TestDataDir);
 
             CreatePayloadIfMissing();
+            CreateTextPayloadIfMissing();
             CreateDictionariesIfMissing();
             CreateSevenZipFixtures();
             CreateMultiFileSevenZipFixtures();
@@ -63,6 +64,9 @@ public sealed class TestDataFixture
 
     private string PayloadPath => Archive("Payload.bin");
 
+    /// <summary>可压缩文本载荷：压缩编码样本必须用它能保证编码器不会走「未压缩块」/「Copy」</summary>
+    private string TextPayloadPath => Archive("PayloadText.txt");
+
     private void CreatePayloadIfMissing()
     {
         if (File.Exists(PayloadPath))
@@ -73,6 +77,23 @@ public sealed class TestDataFixture
         var bytes = new byte[51200];
         Random.Shared.NextBytes(bytes);
         File.WriteAllBytes(PayloadPath, bytes);
+    }
+
+    private void CreateTextPayloadIfMissing()
+    {
+        if (File.Exists(TextPayloadPath))
+        {
+            return;
+        }
+
+        var builder = new System.Text.StringBuilder();
+        for (int i = 0; i < 4000; i++)
+        {
+            builder.Append("line ").Append(i.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Append(": the quick brown fox jumps over the lazy dog, repeated for compressibility\n");
+        }
+
+        File.WriteAllText(TextPayloadPath, builder.ToString(), new System.Text.UTF8Encoding(false));
     }
 
     /// <summary>8 行字典：7 行错误密码 + 1 行正确密码（正确密码在末尾，覆盖全量扫描路径）</summary>
@@ -158,6 +179,16 @@ public sealed class TestDataFixture
             p => RunSevenZip($"a -y -sfx \"{p}\" \"{payload}\" -p{CorrectPassword}"));
         CreateIfMissing("SecretSfxHeader.exe",
             p => RunSevenZip($"a -y -sfx -mhe=on \"{p}\" \"{payload}\" -p{CorrectPassword}"));
+
+        // 压缩编码 + 仅数据加密：单文件、明文头，编码链恰为 [AES, 压缩器]。
+        // 这三种是「压缩流结构快筛」的验收样本；载荷用可压缩文本，避免编码器走未压缩块。
+        string textPayload = TextPayloadPath;
+        CreateIfMissing("SecretLzma1.7z",
+            p => RunSevenZip($"a -y -m0=lzma -mx=5 \"{p}\" \"{textPayload}\" -p{CorrectPassword}"));
+        CreateIfMissing("SecretLzma2.7z",
+            p => RunSevenZip($"a -y -m0=lzma2 -mx=5 \"{p}\" \"{textPayload}\" -p{CorrectPassword}"));
+        CreateIfMissing("SecretBzip2.7z",
+            p => RunSevenZip($"a -y -m0=bzip2 -mx=5 \"{p}\" \"{textPayload}\" -p{CorrectPassword}"));
     }
 
     /// <summary>

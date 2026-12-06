@@ -8,7 +8,7 @@ namespace ArchivePasswordTestTool
     /// <para>
     /// 全量解密路径（RAR / Zip 的进程内线程模式）是内存与 AES 吞吐密集型，
     /// 用 <see cref="Environment.ProcessorCount"/> 会把 SMT 逻辑核当物理核用。
-    /// 实测 8 核 16 线程机器上：8 线程 9.6–11.2 密码/秒，15 线程掉到 6.4–7.3
+    /// 实测 8 物理核 16 线程的机器上：8 线程 9.6–11.2 密码/秒，15 线程掉到 6.4–7.3
     /// （超订导致缓存与内存带宽争用），并行度必须按物理核给。
     /// </para>
     /// <para>

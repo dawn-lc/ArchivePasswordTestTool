@@ -3,9 +3,13 @@ using System.Text;
 namespace ArchivePasswordTestTool.Tests;
 
 /// <summary>
-/// 字典编码探测。缺陷背景：早前把编码硬定为 UTF-8，GBK 密码本（简中 Windows
-/// 记事本另存为 ANSI 的默认结果）整份读成乱码，即使密码就在字典里也必然失败。
+/// 字典编码探测。缺陷背景：早前把编码硬定为 UTF-8，非 UTF-8 的密码本（Windows 记事本
+/// 「另存为 ANSI」的默认结果）整份读成乱码，即使密码就在字典里也必然失败。
 /// 实测：同一中文密码包，GBK 字典报"未找到"，内容相同的 UTF-8 字典找到密码。
+/// <para>
+/// 探测顺序是 BOM → 严格 UTF-8 → 系统 ANSI 代码页，不针对任何具体区域：
+/// 所以与具体代码页绑定的断言只在那种 ANSI 代码页的机器上跑（见 <see cref="AnsiCodePageFactAttribute"/>）。
+/// </para>
 /// </summary>
 public class DictionaryEncodingTests
 {
@@ -18,7 +22,23 @@ public class DictionaryEncodingTests
         return Encoding.GetEncoding(936).GetBytes(text);
     }
 
-    [Fact]
+    [LegacyAnsiFact]
+    public void NonUtf8SampleIsDecodedWithSystemAnsiCodePage()
+    {
+        // 参数是「在 UTF-8 判定阶段必然被认定为非 UTF-8」的样本：
+        // 非 ASCII 字节后面跟一个 ASCII 换行，避免末尾截断容忍逻辑把最后一字节当成「被截断的字符」。
+        string text = AnsiText.NonAsciiSample();
+        byte[] sample = AnsiText.Bytes(text + "\r\n");
+
+        Assert.False(DictionaryEncoding.IsValidUtf8(sample), "样本必须是有效的非 UTF-8 字节序列");
+
+        Encoding detected = DictionaryEncoding.DetectFromSample(sample);
+
+        Assert.Equal(AnsiText.CodePage, detected.CodePage);
+        Assert.Equal(text + "\r\n", detected.GetString(sample));
+    }
+
+    [AnsiCodePageFact(936)]
     public void GbkDictionaryIsDetectedAsGbk()
     {
         byte[] sample = GbkBytes("错误密码1\r\n机密口令\r\n错误密码2\r\n");
@@ -26,10 +46,10 @@ public class DictionaryEncodingTests
         Encoding detected = DictionaryEncoding.DetectFromSample(sample);
 
         Assert.Equal(936, detected.CodePage);
-        Assert.Equal("机密口令", Encoding.GetEncoding(936).GetString(GbkBytes("机密口令")));
+        Assert.Equal("机密口令", detected.GetString(GbkBytes("机密口令")));
     }
 
-    [Fact]
+    [AnsiCodePageFact(936)]
     public void GbkDictionaryRoundTripsThroughDetectedEncoding()
     {
         const string Content = "错误密码1\r\n机密口令\r\n错误密码2\r\n";
@@ -108,7 +128,7 @@ public class DictionaryEncodingTests
     }
 
     /// <summary>端到端：GBK 字典必须读出正确的中文密码（这是原始缺陷的直接回归）。</summary>
-    [Fact]
+    [AnsiCodePageFact(936)]
     public void GbkDictionaryYieldsReadablePasswords()
     {
         Directory.CreateDirectory(TempFolder);

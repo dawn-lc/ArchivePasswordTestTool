@@ -191,7 +191,7 @@ public sealed class FastFilterBenchmarkTests(ITestOutputHelper output)
                 IsHeaderEncryption = false,
                 SupportsQuickTest = false,
             };
-            ZipStoreProbe probe = Assert.IsType<ZipStoreProbe>(ZipStoreProbe.TryCreate(archivePath, info));
+            ZipCryptoProbe probe = Assert.IsType<ZipCryptoProbe>(ZipCryptoProbe.TryCreate(archivePath, info));
             double probeMarginMs = MeasureProbe(probe, iterations: 20000);
 
             Measure(
@@ -462,7 +462,7 @@ public sealed class FastFilterBenchmarkTests(ITestOutputHelper output)
         }
         catch (IOException)
         {
-            // 报告文件只是本机产物，写不进去不影响测量结果（日志里已有完整内容）
+            // 报告文件只是本地产物，写不进去不影响测量结果（日志里已有完整内容）
         }
     }
 

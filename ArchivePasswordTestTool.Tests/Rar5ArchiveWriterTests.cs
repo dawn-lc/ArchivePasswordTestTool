@@ -283,7 +283,7 @@ public sealed class Rar5ArchiveWriterTests(TestDataFixture fx, ITestOutputHelper
     // ---------- 结构层：把技术说明里两条易错规则钉成断言 ----------
 
     /// <summary>
-    /// 用 <see cref="Rar5HeaderReader"/> 重新解析自产归档，逐条核对：
+    /// 用 <see cref="Rar5HeaderInspector"/> 重新解析自产归档，逐条核对：
     /// ① headerSize 从 type 字段开始计数（不含 headerSize 自身）；
     /// ② Header CRC32 覆盖 [headerSize 字段 .. extra area 末尾]。
     /// 这两条当初都是靠真实 WinRAR 样本标定出来的，理解错任何一条 7-Zip 都会拒绝整个归档，
@@ -300,18 +300,18 @@ public sealed class Rar5ArchiveWriterTests(TestDataFixture fx, ITestOutputHelper
             _ = Rar5ArchiveWriter.CreateStoredEncrypted(path, EntryName, plaintext, CorrectPassword, DataSalt, DataIv);
 
             byte[] bytes = File.ReadAllBytes(path);
-            IReadOnlyList<Rar5Header> headers = Rar5HeaderReader.Read(bytes);
+            IReadOnlyList<Rar5InspectedHeader> headers = Rar5HeaderInspector.Read(bytes);
 
-            Assert.Equal([Rar5HeaderReader.TypeMain, Rar5HeaderReader.TypeFile, Rar5HeaderReader.TypeEndOfArchive], headers.Select(h => h.Type));
+            Assert.Equal([Rar5HeaderInspector.TypeMain, Rar5HeaderInspector.TypeFile, Rar5HeaderInspector.TypeEndOfArchive], headers.Select(h => h.Type));
 
             // CRC 自洽是「覆盖范围理解正确」的最直接证据：范围错一个字节就算不出同样的值
-            Assert.All(headers, header => Assert.True(Rar5HeaderReader.CrcMatches(bytes, header), $"头部 @0x{header.Offset:X4} 的 CRC 覆盖范围不匹配"));
+            Assert.All(headers, header => Assert.True(Rar5HeaderInspector.CrcMatches(bytes, header), $"头部 @0x{header.Offset:X4} 的 CRC 覆盖范围不匹配"));
 
-            Rar5Header file = headers.Single(h => h.Type == Rar5HeaderReader.TypeFile);
+            Rar5InspectedHeader file = headers.Single(h => h.Type == Rar5HeaderInspector.TypeFile);
             Assert.Equal((ulong)plaintext.Length, file.UnpackedSize);
             Assert.Equal(EntryName, file.Name);
-            Assert.True(file.HasFlag(Rar5HeaderReader.FlagExtraArea));
-            Assert.True(file.HasFlag(Rar5HeaderReader.FlagDataArea));
+            Assert.True(file.HasFlag(Rar5HeaderInspector.FlagExtraArea));
+            Assert.True(file.HasFlag(Rar5HeaderInspector.FlagDataArea));
 
             // 头部正文恰好填满 headerSize（不多不少），是「headerSize 不含自身」的等价表述
             Assert.All(headers, header => Assert.Equal((int)header.HeaderSize, header.BodyEnd - header.BodyStart));

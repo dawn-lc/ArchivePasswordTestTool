@@ -403,6 +403,12 @@
   <data name="FastFilterActive" xml:space="preserve">
     <value>快速筛选按归档内文件的扩展名期望内容为 {0}：只解密首块比对签名，命中者仍由 7-Zip 完整确认。</value>
   </data>
+  <data name="FastFilterActiveHeader" xml:space="preserve">
+    <value>快速筛选逐条校验加密数据自身的结构（加密头校验值、压缩流结构或密码校验值），不依赖文件名；命中者仍由 7-Zip 完整确认。</value>
+  </data>
+  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
+    <value>快速筛选校验的是加密结构自身的校验值，而不是文件内容。这类判据在特殊归档上可能失准（概率极低但非零），完整解密可以给出确定结论。</value>
+  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>快速筛选否决了全部密码</value>
   </data>
@@ -434,9 +440,69 @@
     <value>未找到解压密码（快速筛选）</value>
   </data>
   <data name="ResultSignatureFilteredNote" xml:space="preserve">
-    <value>快速筛选仅按文件签名排除了全部候选，未做完整复核，因此这个结论不是终局：若归档内文件的扩展名与实际内容不符，正确密码可能已被漏掉。加 -FallbackFullDecode 可强制复核。</value>
+    <value>快速筛选排除了全部候选且未做完整复核，因此这个结论不是终局：它的判据（文件格式签名或加密头自身的校验值）在特殊归档上可能失准，此时正确密码可能已被漏掉。加 -FallbackFullDecode 可强制复核。</value>
   </data>
   <data name="SlowFullDecodeWarning" xml:space="preserve">
     <value>该压缩包使用了不压缩（store）编码且未加密文件名：每个错误密码都必须完整解出数据（每次 {0}）才能靠文件 CRC 判错。按当前字典预计耗时约 {1}。这是格式自身的限制，增加并行度也无法改善（瓶颈是内存带宽而非密钥派生）。建议改用更小的字典。</value>
+  </data>
+  <data name="HashcatDownloading" xml:space="preserve">
+    <value>正在下载 hashcat {0}……只需下载一次，之后复用。</value>
+  </data>
+  <data name="HashcatExtracting" xml:space="preserve">
+    <value>正在解压 hashcat……</value>
+  </data>
+  <data name="HashcatInstalled" xml:space="preserve">
+    <value>hashcat 已就绪（解出 {0} 个文件）。</value>
+  </data>
+  <data name="HashcatExecutableMissing" xml:space="preserve">
+    <value>解压已完成但找不到 hashcat.exe。可能被安全软件隔离，请把缓存目录加入白名单后重试。</value>
+  </data>
+  <data name="HashcatIncompleteExtract" xml:space="preserve">
+    <value>解压不完整：缺少 {0}。可能被安全软件删除，请把缓存目录加入白名单后重试。</value>
+  </data>
+  <data name="HashcatReleaseUnavailable" xml:space="preserve">
+    <value>无法获取 hashcat {0} 的发行信息：{1}</value>
+  </data>
+  <data name="HashcatReleaseRateLimited" xml:space="preserve">
+    <value>GitHub 拒绝了发行信息查询：本网络出口的匿名 API 配额（每 IP 每小时 60 次）已经用完。把环境变量 {0} 设为你的 GitHub 令牌后重试即可——配额会升到每小时 5000 次。详细原因：{1}</value>
+  </data>
+  <data name="HashcatAssetMissing" xml:space="preserve">
+    <value>hashcat {1} 的发行里没有找到资产 {0}。</value>
+  </data>
+  <data name="HashcatModesUnsupported" xml:space="preserve">
+    <value>下载到的 hashcat {0} 不支持本工具需要的模式（{1}），无法用于测密。这是该版本 hashcat 的限制，与本工具无关；可以等 hashcat 发布支持这些模式的版本后再试。</value>
+  </data>
+  <data name="HashcatProgressWithRate" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
+  <data name="HashcatOfferDetail" xml:space="preserve">
+    <value>已检测到显卡：{0}，hashcat 可以把密钥派生放到显卡上。首次使用会从 GitHub 下载 hashcat（约 {1}，解压后约 {2}，只需一次）。</value>
+  </data>
+  <data name="HashcatOfferPrompt" xml:space="preserve">
+    <value>改用 hashcat（显卡）测试吗？</value>
+  </data>
+  <data name="HashcatExplicitUnavailable" xml:space="preserve">
+    <value>该归档无法使用 hashcat：{0}</value>
+  </data>
+  <data name="HashcatPreparing" xml:space="preserve">
+    <value>正在准备 hashcat（首次会从 GitHub 下载约 {0}，之后复用）...</value>
+  </data>
+  <data name="HashcatInstallFailed" xml:space="preserve">
+    <value>hashcat 准备失败：{0}</value>
+  </data>
+  <data name="HashcatVerifying" xml:space="preserve">
+    <value>hashcat 报告命中，正在用 7-Zip 复核...</value>
+  </data>
+  <data name="HashcatVerificationFailed" xml:space="preserve">
+    <value>hashcat 报告命中，但 7-Zip 复核未通过；已回退到本方案。</value>
+  </data>
+  <data name="HashcatExhausted" xml:space="preserve">
+    <value>hashcat 已跑完 {0} 条候选，未找到匹配的密码。</value>
+  </data>
+  <data name="HashcatFailedFallback" xml:space="preserve">
+    <value>hashcat 未能完成（{0}）；已回退到本方案。</value>
+  </data>
+  <data name="HashcatNormalized" xml:space="preserve">
+    <value>hashcat 输入已规范化：{0}</value>
   </data>
 </root>

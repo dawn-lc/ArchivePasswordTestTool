@@ -17,7 +17,7 @@ namespace ArchivePasswordTestTool
     internal static class CostEstimate
     {
         /// <summary>
-        /// 保守的解码吞吐（字节/秒）。本机实测：200MB 随机数据 Copy+7zAES，
+        /// 保守的解码吞吐（字节/秒）。实测：200MB 随机数据 Copy+7zAES，
         /// 8 线程 36 个/秒 → 7.2 GB/s（页缓存命中）；1.2GB RAR4 优化前
         /// 1.9 个/秒 → 2.1 GB/s（真实磁盘读）。取低端值 2 GB/s 作为乐观上界，
         /// 实际机械硬盘/低配机器只会更慢。

@@ -161,6 +161,30 @@ public sealed class LocalizationTests
         Assert.Equal(neutral, value);
     }
 
+    /// <summary>
+    /// hashcat 提议文案只在交互终端出现，自动化测试与重定向运行的实测都走不到那条路径；
+    /// 占位符个数与参数个数不匹配时 <c>string.Format</c> 会抛 <see cref="FormatException"/>，
+    /// 等于在向用户提问之前先崩一次。这里按真实调用方式（3 个参数）在每种语言下真格式化一遍。
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("zh-CN")]
+    [InlineData("ja")]
+    [InlineData("fr")]
+    [InlineData("ru")]
+    public void HashcatOfferDetailFormatsWithThreeArguments(string culture)
+    {
+        string? template = EmbeddedResourceManager.GetString("HashcatOfferDetail", new CultureInfo(culture));
+        Assert.False(string.IsNullOrWhiteSpace(template));
+
+        string text = string.Format(template!, "GPU-Name", "25 MB", "110 MB");
+
+        Assert.Contains("GPU-Name", text, StringComparison.Ordinal);
+        Assert.Contains("25 MB", text, StringComparison.Ordinal);
+        Assert.Contains("110 MB", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("{", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void DesignerPropertiesCoverAllNeutralKeys()
     {

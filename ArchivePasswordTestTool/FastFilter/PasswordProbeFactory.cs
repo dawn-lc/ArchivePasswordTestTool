@@ -20,10 +20,16 @@ namespace ArchivePasswordTestTool
         public static IPasswordProbe? TryCreate(string archivePath, ArchiveInfo info)
         {
             // 探测都只读文件头部（最多几 KB）；顺序尝试，先匹配的返回。
-            // 格式不匹配的实现会在第一次 Guid 比较时就返回，开销可忽略
+            // 格式不匹配的实现会在第一次 Guid 比较时就返回，开销可忽略。
+            // RAR4 与 ZIP 的探测器条件互斥或各有侧重，顺序不影响正确性；
+            // ZIP 的两个按判据强度排在后面（AES 的 16 位校验比 ZipCrypto 的 8 位强，
+            // 但同一条目不可能同时是两者，所以顺序只影响展示文案）
             return (IPasswordProbe?)SevenZipStoreProbe.TryCreate(archivePath, info)
+                ?? (IPasswordProbe?)SevenZipCompressedProbe.TryCreate(archivePath, info)
                 ?? (IPasswordProbe?)Rar4StoreProbe.TryCreate(archivePath, info)
-                ?? ZipStoreProbe.TryCreate(archivePath, info);
+                ?? (IPasswordProbe?)Rar4HeaderProbe.TryCreate(archivePath, info)
+                ?? (IPasswordProbe?)ZipAesProbe.TryCreate(archivePath, info)
+                ?? ZipCryptoProbe.TryCreate(archivePath, info);
         }
     }
 }

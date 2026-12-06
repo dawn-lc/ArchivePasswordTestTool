@@ -25,12 +25,12 @@ internal sealed record Rar5EncryptionRecord(ulong Version, ulong Flags, int KdfC
 }
 
 /// <summary>一个已解析的 RAR5 头部。</summary>
-internal sealed record Rar5Header
+internal sealed record Rar5InspectedHeader
 {
-    /// <summary>头部类型，见 <see cref="Rar5HeaderReader"/> 的 Type 常量</summary>
+    /// <summary>头部类型，见 <see cref="Rar5HeaderInspector"/> 的 Type 常量</summary>
     public required ulong Type { get; init; }
 
-    /// <summary>通用头 flags（<see cref="Rar5HeaderReader.FlagExtraArea"/> 等），注意与 <see cref="FileFlags"/> 区分</summary>
+    /// <summary>通用头 flags（<see cref="Rar5HeaderInspector.FlagExtraArea"/> 等），注意与 <see cref="FileFlags"/> 区分</summary>
     public required ulong Flags { get; init; }
 
     /// <summary>头部长度：从 type 字段起算到 extra area 末尾，<b>不含</b> headerSize 字段自身</summary>
@@ -109,7 +109,7 @@ internal sealed record Rar5Header
 /// 需要先解密才能解析，不在本类的职责范围内。
 /// </para>
 /// </summary>
-internal static class Rar5HeaderReader
+internal static class Rar5HeaderInspector
 {
     public const int SignatureSize = 8;
     public const int CrcSize = 4;
@@ -142,10 +142,10 @@ internal static class Rar5HeaderReader
     /// <summary>解析整个归档的明文头部序列。</summary>
     /// <param name="archive">归档字节</param>
     /// <param name="signatureOffset">签名偏移（SFX 时大于 0）</param>
-    public static IReadOnlyList<Rar5Header> Read(ReadOnlySpan<byte> archive, int signatureOffset = 0)
+    public static IReadOnlyList<Rar5InspectedHeader> Read(ReadOnlySpan<byte> archive, int signatureOffset = 0)
     {
         int position = signatureOffset + SignatureSize;
-        var headers = new List<Rar5Header>();
+        var headers = new List<Rar5InspectedHeader>();
 
         while (position + CrcSize < archive.Length)
         {
@@ -164,10 +164,10 @@ internal static class Rar5HeaderReader
     }
 
     /// <summary>Header CRC32 是否与 <see cref="Read"/> 认定的覆盖范围一致。</summary>
-    public static bool CrcMatches(ReadOnlySpan<byte> archive, Rar5Header header) =>
+    public static bool CrcMatches(ReadOnlySpan<byte> archive, Rar5InspectedHeader header) =>
         header.StoredCrc == Crc32.Compute(archive[header.SizeFieldStart..header.BodyEnd]);
 
-    private static Rar5Header ReadOne(ReadOnlySpan<byte> archive, int offset)
+    private static Rar5InspectedHeader ReadOne(ReadOnlySpan<byte> archive, int offset)
     {
         uint storedCrc = BinaryPrimitives.ReadUInt32LittleEndian(archive[offset..]);
         int sizeFieldStart = offset + CrcSize;
@@ -274,7 +274,7 @@ internal static class Rar5HeaderReader
 
         var (extraTypes, fileEncryption) = ParseExtra(archive, extraStart, bodyEnd);
 
-        return new Rar5Header
+        return new Rar5InspectedHeader
         {
             Type = type,
             Flags = flags,

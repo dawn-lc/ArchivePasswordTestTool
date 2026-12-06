@@ -1102,6 +1102,226 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
+        ///   查找类似 Downloading hashcat {0}... 的本地化字符串。
+        /// </summary>
+        public static string HashcatDownloading
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatDownloading", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Extracting hashcat... 的本地化字符串。
+        /// </summary>
+        public static string HashcatExtracting
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatExtracting", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat is ready 的本地化字符串。
+        /// </summary>
+        public static string HashcatInstalled
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatInstalled", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Extraction finished but hashcat.exe is missing 的本地化字符串。
+        /// </summary>
+        public static string HashcatExecutableMissing
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatExecutableMissing", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Extraction is incomplete 的本地化字符串。
+        /// </summary>
+        public static string HashcatIncompleteExtract
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatIncompleteExtract", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Could not fetch the hashcat release information 的本地化字符串。
+        /// </summary>
+        public static string HashcatReleaseUnavailable
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatReleaseUnavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 GitHub rejected the release lookup because the anonymous API quota is used up 的本地化字符串。
+        /// </summary>
+        public static string HashcatReleaseRateLimited
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatReleaseRateLimited", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The hashcat release does not contain the asset 的本地化字符串。
+        /// </summary>
+        public static string HashcatAssetMissing
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatAssetMissing", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 does not support the hash modes this tool needs 的本地化字符串。
+        /// </summary>
+        public static string HashcatModesUnsupported
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatModesUnsupported", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 A graphics adapter was detected 的本地化字符串。
+        /// </summary>
+        public static string HashcatOfferDetail
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatOfferDetail", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Test with hashcat (GPU) instead? 的本地化字符串。
+        /// </summary>
+        public static string HashcatOfferPrompt
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatOfferPrompt", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat cannot be used for this archive 的本地化字符串。
+        /// </summary>
+        public static string HashcatExplicitUnavailable
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatExplicitUnavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Preparing hashcat 的本地化字符串。
+        /// </summary>
+        public static string HashcatPreparing
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatPreparing", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 {0} ({1}) 的本地化字符串。
+        /// </summary>
+        public static string HashcatProgressWithRate
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatProgressWithRate", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat could not be prepared 的本地化字符串。
+        /// </summary>
+        public static string HashcatInstallFailed
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatInstallFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat reported a match. Verifying with 7-Zip 的本地化字符串。
+        /// </summary>
+        public static string HashcatVerifying
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatVerifying", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat reported a match but 7-Zip rejected it 的本地化字符串。
+        /// </summary>
+        public static string HashcatVerificationFailed
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatVerificationFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat finished all candidates without a match 的本地化字符串。
+        /// </summary>
+        public static string HashcatExhausted
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatExhausted", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat could not finish 的本地化字符串。
+        /// </summary>
+        public static string HashcatFailedFallback
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatFailedFallback", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 hashcat input was normalized 的本地化字符串。
+        /// </summary>
+        public static string HashcatNormalized
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatNormalized", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 The new version has been downloaded 的本地化字符串。
         /// </summary>
         public static string UpgradeReadyForNextLaunch
@@ -1131,6 +1351,36 @@ namespace ArchivePasswordTestTool.Properties
             get
             {
                 return EmbeddedResourceManager.GetString("FastFilterActive", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Fast filter verifies the RAR4 encrypted header 的本地化字符串。
+        /// <para>
+        /// 与 <see cref="FastFilterActive"/> 分开：那条的语义是「按扩展名推断内容格式」，
+        /// 而 RAR4 头部加密时文件名本身也加密了，判据是头部自校验，没有扩展名可依赖。
+        /// </para>
+        /// </summary>
+        public static string FastFilterActiveHeader
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("FastFilterActiveHeader", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The fast filter validates the encrypted header's own checksum and type 的本地化字符串。
+        /// <para>
+        /// 复核提示里的「可能漏掉」的理由：头部自校验型与签名型的失效原因完全不同，
+        /// 共用一条文案会把用户引到错误的怀疑方向。
+        /// </para>
+        /// </summary>
+        public static string FastFilterExhaustedReasonHeader
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("FastFilterExhaustedReasonHeader", resourceCulture);
             }
         }
 

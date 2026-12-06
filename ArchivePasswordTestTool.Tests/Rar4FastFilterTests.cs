@@ -40,10 +40,10 @@ public sealed class Rar4FastFilterTests
     /// 因此这个合并规则是防止超订的唯一保障。
     /// </summary>
     [Theory]
-    [InlineData(8, 16, 8)]   // 常见 8C16T 默认亲和性
+    [InlineData(8, 16, 8)]   // 常见 8 物理核 16 线程默认亲和性
     [InlineData(8, 2, 2)]    // 用户把进程限制到 2 个逻辑核
     [InlineData(8, 8, 8)]    // 掩码恰好覆盖 8 个逻辑核
-    [InlineData(16, 24, 16)] // 12C24T 之类：物理核少于可用逻辑核
+    [InlineData(16, 24, 16)] // 12 物理核 24 线程之类：物理核少于可用逻辑核
     [InlineData(16, 1, 1)]   // 单核运行
     public void ParallelismCombinesPhysicalAndAffinityCores(int physical, int available, int expected)
     {
@@ -124,7 +124,7 @@ public sealed class Rar4FastFilterTests
 
         try
         {
-            var (ExitCode, Output) = RunTool(dictPath, sample.Path);
+            var (ExitCode, Output) = ToolRunner.Run(dictPath, sample.Path);
             Assert.Equal(0, ExitCode);
             Assert.Contains(CorrectPassword, Output);
 
@@ -134,7 +134,7 @@ public sealed class Rar4FastFilterTests
 
             // 关闭快速筛选：走 7-Zip 完整测密。若 KDF/加密实现与真实 RAR4 有偏差，
             // 这里会解不开存档 → 找不到密码
-            var slow = RunTool(dictPath, sample.Path, ("APTT_NO_FAST_FILTER", "1"));
+            var slow = ToolRunner.Run(dictPath, sample.Path, ("APTT_NO_FAST_FILTER", "1"));
             Assert.Equal(0, slow.ExitCode);
             Assert.Contains(CorrectPassword, slow.Output);
         }
@@ -157,7 +157,7 @@ public sealed class Rar4FastFilterTests
 
         try
         {
-            var (ExitCode, Output) = RunTool(dictPath, sample.Path);
+            var (ExitCode, Output) = ToolRunner.Run(dictPath, sample.Path);
 
             Assert.Equal(0, ExitCode);
             Assert.DoesNotContain(CorrectPassword, Output);
@@ -166,43 +166,6 @@ public sealed class Rar4FastFilterTests
         {
             File.Delete(dictPath);
         }
-    }
-
-    private static (int ExitCode, string Output) RunTool(string dictPath, string archivePath, params (string Name, string Value)[] env)
-    {
-        var startInfo = new ProcessStartInfo(TestPaths.MainExePath)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-
-        startInfo.ArgumentList.Add("-D");
-        startInfo.ArgumentList.Add(dictPath);
-        startInfo.ArgumentList.Add("-F");
-        startInfo.ArgumentList.Add(archivePath);
-        startInfo.ArgumentList.Add("-NoQuery");
-        startInfo.ArgumentList.Add("-NoReport");
-
-        foreach (var (name, value) in env)
-        {
-            startInfo.Environment[name] = value;
-        }
-
-        // 关闭后台更新检查：测试不该依赖网络
-        startInfo.Environment["APTT_NO_UPGRADE_CHECK"] = "1";
-
-        using var process = Process.Start(startInfo);
-        Assert.NotNull(process);
-
-        string stdout = process!.StandardOutput.ReadToEnd();
-        string stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        return (process.ExitCode, stdout + stderr);
     }
 
     /// <summary>合成 RAR4 存档 + 与之匹配的 <see cref="ArchiveInfo"/>（跳过真实打开，便于单元测试）</summary>

@@ -168,7 +168,7 @@ public sealed class SevenZipStoreProbeTests
 
         try
         {
-            var fast = RunTool(dictPath, sample.Path);
+            var fast = ToolRunner.Run(dictPath, sample.Path);
             Assert.Equal(0, fast.ExitCode);
             Assert.Contains(CorrectPassword, fast.Output);
 
@@ -176,7 +176,7 @@ public sealed class SevenZipStoreProbeTests
             // FastFilterActive 在所有语言下都含 {0}（内容格式名），这个断言才能跨 UI 语言成立
             Assert.Contains("MP4", fast.Output);
 
-            var slow = RunTool(dictPath, sample.Path, ("APTT_NO_FAST_FILTER", "1"));
+            var slow = ToolRunner.Run(dictPath, sample.Path, ("APTT_NO_FAST_FILTER", "1"));
             Assert.Equal(0, slow.ExitCode);
             Assert.Contains(CorrectPassword, slow.Output);
         }
@@ -197,7 +197,7 @@ public sealed class SevenZipStoreProbeTests
 
         try
         {
-            var result = RunTool(dictPath, sample.Path);
+            var result = ToolRunner.Run(dictPath, sample.Path);
 
             Assert.Equal(0, result.ExitCode);
             Assert.DoesNotContain(CorrectPassword, result.Output);
@@ -206,46 +206,6 @@ public sealed class SevenZipStoreProbeTests
         {
             File.Delete(dictPath);
         }
-    }
-
-    private static (int ExitCode, string Output) RunTool(
-        string dictPath,
-        string archivePath,
-        params (string Name, string Value)[] env)
-    {
-        var startInfo = new ProcessStartInfo(TestPaths.MainExePath)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-
-        startInfo.ArgumentList.Add("-D");
-        startInfo.ArgumentList.Add(dictPath);
-        startInfo.ArgumentList.Add("-F");
-        startInfo.ArgumentList.Add(archivePath);
-        startInfo.ArgumentList.Add("-NoQuery");
-        startInfo.ArgumentList.Add("-NoReport");
-
-        foreach (var (name, value) in env)
-        {
-            startInfo.Environment[name] = value;
-        }
-
-        // 关闭后台更新检查：测试不该依赖网络
-        startInfo.Environment["APTT_NO_UPGRADE_CHECK"] = "1";
-
-        using var process = Process.Start(startInfo);
-        Assert.NotNull(process);
-
-        string stdout = process!.StandardOutput.ReadToEnd();
-        string stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-
-        return (process.ExitCode, stdout + stderr);
     }
 
     /// <summary>用 7z.exe 生成的真实样本 + 与之匹配的 <see cref="ArchiveInfo"/></summary>

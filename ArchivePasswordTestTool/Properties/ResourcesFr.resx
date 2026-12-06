@@ -403,6 +403,12 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
   <data name="FastFilterActive" xml:space="preserve">
     <value>Le filtre rapide attend un contenu {0} d'après l'extension de l'entrée : seul le premier bloc est déchiffré et comparé aux signatures de format, et toute correspondance est confirmée par un test 7-Zip complet.</value>
   </data>
+  <data name="FastFilterActiveHeader" xml:space="preserve">
+    <value>Le filtre rapide vérifie la structure propre aux données chiffrées (somme de contrôle d'en-tête chiffré, flux de compression ou vérificateur de mot de passe), sans dépendre des noms de fichiers. Toute correspondance est ensuite confirmée par un test 7-Zip complet.</value>
+  </data>
+  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
+    <value>Le filtre rapide contrôle la structure chiffrée elle-même, pas le contenu du fichier. Ce critère peut se tromper sur une archive inhabituelle (très improbable, mais pas impossible). Un déchiffrement complet tranche.</value>
+  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>Le filtre rapide a tout rejeté</value>
   </data>
@@ -434,9 +440,69 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
     <value>Mot de passe introuvable (filtre rapide)</value>
   </data>
   <data name="ResultSignatureFilteredNote" xml:space="preserve">
-    <value>Le filtre rapide a rejeté tous les candidats sur la seule signature, sans vérification complète : le verdict n'est donc pas définitif. Si l'extension d'une entrée ne correspond pas à son contenu réel, le bon mot de passe a pu être manqué. Ajoutez -FallbackFullDecode pour forcer la vérification.</value>
+    <value>Le filtre rapide a rejeté tous les candidats sans vérification complète : le verdict n'est donc pas définitif. Son critère (signature de format de fichier ou somme de contrôle de l'en-tête chiffré) peut se tromper sur une archive inhabituelle, auquel cas le bon mot de passe a pu être manqué. Ajoutez -FallbackFullDecode pour forcer la vérification.</value>
   </data>
   <data name="SlowFullDecodeWarning" xml:space="preserve">
     <value>Cette archive est chiffrée sans compression (store) et ses noms de fichiers ne sont pas chiffrés : chaque mot de passe erroné doit donc être entièrement déchiffré ({0} par tentative) avant que le CRC du fichier puisse le rejeter. Durée estimée pour le dictionnaire actuel : {1}. Il s'agit d'une limite du format — augmenter le parallélisme n'y changera rien (le goulot d'étranglement est la bande passante mémoire, pas la dérivation de clé). Envisagez un dictionnaire plus petit.</value>
+  </data>
+  <data name="HashcatDownloading" xml:space="preserve">
+    <value>Téléchargement de hashcat {0}... Cette opération n'a lieu qu'une fois, puis le résultat est réutilisé.</value>
+  </data>
+  <data name="HashcatExtracting" xml:space="preserve">
+    <value>Extraction de hashcat...</value>
+  </data>
+  <data name="HashcatInstalled" xml:space="preserve">
+    <value>hashcat est prêt ({0} fichiers extraits).</value>
+  </data>
+  <data name="HashcatExecutableMissing" xml:space="preserve">
+    <value>L'extraction est terminée mais hashcat.exe est introuvable. Votre antivirus l'a peut-être mis en quarantaine — ajoutez le dossier de cache aux exclusions puis réessayez.</value>
+  </data>
+  <data name="HashcatIncompleteExtract" xml:space="preserve">
+    <value>L'extraction est incomplète : {0} est absent. Votre antivirus a peut-être supprimé ce fichier — ajoutez le dossier de cache aux exclusions puis réessayez.</value>
+  </data>
+  <data name="HashcatReleaseUnavailable" xml:space="preserve">
+    <value>Impossible de récupérer les informations de la version hashcat {0} : {1}</value>
+  </data>
+  <data name="HashcatReleaseRateLimited" xml:space="preserve">
+    <value>GitHub a refusé la requête : le quota anonyme de l'API (60 requêtes par heure et par adresse IP) est épuisé sur ce réseau. Définissez la variable d'environnement {0} avec un jeton GitHub puis réessayez — le quota passe à 5000 par heure. Détails : {1}</value>
+  </data>
+  <data name="HashcatAssetMissing" xml:space="preserve">
+    <value>La version hashcat {1} ne contient pas le fichier {0}.</value>
+  </data>
+  <data name="HashcatModesUnsupported" xml:space="preserve">
+    <value>La version hashcat {0} téléchargée ne prend pas en charge les modes dont cet outil a besoin ({1}) ; elle ne peut donc pas servir au cassage. Il s'agit d'une limite de cette version de hashcat, pas de cet outil : réessayez lorsqu'une version prenant en charge ces modes sera publiée.</value>
+  </data>
+  <data name="HashcatProgressWithRate" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="HashcatOfferDetail" xml:space="preserve">
+    <value>Un adaptateur graphique a été détecté : {0}. hashcat peut effectuer la dérivation de clé sur le GPU. Le premier lancement télécharge hashcat depuis GitHub (environ {1}, environ {2} sur disque, une seule fois).</value>
+  </data>
+  <data name="HashcatOfferPrompt" xml:space="preserve">
+    <value>Tester avec hashcat (GPU) à la place ?</value>
+  </data>
+  <data name="HashcatExplicitUnavailable" xml:space="preserve">
+    <value>hashcat ne peut pas être utilisé pour cette archive : {0}</value>
+  </data>
+  <data name="HashcatPreparing" xml:space="preserve">
+    <value>Préparation de hashcat (le premier lancement télécharge environ {0} depuis GitHub ; les suivants le réutilisent)...</value>
+  </data>
+  <data name="HashcatInstallFailed" xml:space="preserve">
+    <value>Impossible de préparer hashcat : {0}</value>
+  </data>
+  <data name="HashcatVerifying" xml:space="preserve">
+    <value>hashcat signale une correspondance. Vérification avec 7-Zip...</value>
+  </data>
+  <data name="HashcatVerificationFailed" xml:space="preserve">
+    <value>hashcat signale une correspondance mais 7-Zip la rejette ; retour au moteur intégré.</value>
+  </data>
+  <data name="HashcatExhausted" xml:space="preserve">
+    <value>hashcat a épuisé les {0} candidats sans correspondance.</value>
+  </data>
+  <data name="HashcatFailedFallback" xml:space="preserve">
+    <value>hashcat n'a pas pu terminer ({0}) ; retour au moteur intégré.</value>
+  </data>
+  <data name="HashcatNormalized" xml:space="preserve">
+    <value>L'entrée hashcat a été normalisée : {0}</value>
   </data>
 </root>

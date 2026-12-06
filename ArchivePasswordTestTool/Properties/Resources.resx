@@ -403,6 +403,12 @@ You can also download it manually from the releases page.</value>
   <data name="FastFilterActive" xml:space="preserve">
     <value>Fast filter expects {0} content based on the entry's extension: only the first block is decrypted and matched against format signatures, and any match is still verified by a full 7-Zip test.</value>
   </data>
+  <data name="FastFilterActiveHeader" xml:space="preserve">
+    <value>Fast filter verifies the encrypted data's own structure (an encrypted-header checksum, a compression stream, or a password verifier) without relying on file names. A match is still verified by a full 7-Zip test.</value>
+  </data>
+  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
+    <value>The fast filter checks the encrypted structure itself rather than the file content. That check can be wrong on an unusual archive (very unlikely, but not impossible). A full decode settles it.</value>
+  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>Fast filter rejected every password</value>
   </data>
@@ -434,9 +440,69 @@ You can also download it manually from the releases page.</value>
     <value>Password not found (fast filter)</value>
   </data>
   <data name="ResultSignatureFilteredNote" xml:space="preserve">
-    <value>The fast filter rejected every candidate by file signature and no full review was run, so the verdict is not final: if an entry's extension does not match its real content, the correct password may have been missed. Add -FallbackFullDecode to force a review.</value>
+    <value>The fast filter rejected every candidate and no full review was run, so the verdict is not final: its check (a file format signature, or the encrypted header's own checksum) can be wrong for an unusual archive, in which case the correct password may have been missed. Add -FallbackFullDecode to force a review.</value>
   </data>
   <data name="SlowFullDecodeWarning" xml:space="preserve">
     <value>This archive is encrypted without compression (store) and its file names are not encrypted, so every wrong password must be fully decoded ({0} per attempt) before the file CRC can reject it. Estimated time for the current dictionary: {1}. This is a limitation of the format — more parallelism will not help (the bottleneck is memory bandwidth, not the key derivation). Consider using a smaller dictionary.</value>
+  </data>
+  <data name="HashcatDownloading" xml:space="preserve">
+    <value>Downloading hashcat {0}... This happens once and is reused afterwards.</value>
+  </data>
+  <data name="HashcatExtracting" xml:space="preserve">
+    <value>Extracting hashcat...</value>
+  </data>
+  <data name="HashcatInstalled" xml:space="preserve">
+    <value>hashcat is ready ({0} files extracted).</value>
+  </data>
+  <data name="HashcatExecutableMissing" xml:space="preserve">
+    <value>Extraction finished but hashcat.exe is missing. Your antivirus may have quarantined it — add the cache directory to the exclusion list and try again.</value>
+  </data>
+  <data name="HashcatIncompleteExtract" xml:space="preserve">
+    <value>Extraction is incomplete: {0} is missing. Your antivirus may have removed it — add the cache directory to the exclusion list and try again.</value>
+  </data>
+  <data name="HashcatReleaseUnavailable" xml:space="preserve">
+    <value>Could not fetch the hashcat {0} release information: {1}</value>
+  </data>
+  <data name="HashcatReleaseRateLimited" xml:space="preserve">
+    <value>GitHub rejected the release lookup because the anonymous API quota (60 requests per hour per IP address) is already used up on this network. Set the environment variable {0} to a GitHub token and run again — that raises the quota to 5000 per hour. Details: {1}</value>
+  </data>
+  <data name="HashcatAssetMissing" xml:space="preserve">
+    <value>The hashcat {1} release does not contain the asset {0}.</value>
+  </data>
+  <data name="HashcatModesUnsupported" xml:space="preserve">
+    <value>The downloaded hashcat {0} does not support the hash modes this tool needs ({1}), so it cannot be used for cracking. This is a limitation of that hashcat version, not of this tool; try again after hashcat releases a build that supports them.</value>
+  </data>
+  <data name="HashcatProgressWithRate" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="HashcatOfferDetail" xml:space="preserve">
+    <value>A graphics adapter was detected: {0}, so hashcat can run the key derivation on the GPU. The first run downloads hashcat from GitHub (about {1}, about {2} on disk, downloaded once).</value>
+  </data>
+  <data name="HashcatOfferPrompt" xml:space="preserve">
+    <value>Test with hashcat (GPU) instead?</value>
+  </data>
+  <data name="HashcatExplicitUnavailable" xml:space="preserve">
+    <value>hashcat cannot be used for this archive: {0}</value>
+  </data>
+  <data name="HashcatPreparing" xml:space="preserve">
+    <value>Preparing hashcat (the first run downloads about {0} from GitHub; later runs reuse it)...</value>
+  </data>
+  <data name="HashcatInstallFailed" xml:space="preserve">
+    <value>hashcat could not be prepared: {0}</value>
+  </data>
+  <data name="HashcatVerifying" xml:space="preserve">
+    <value>hashcat reported a match. Verifying with 7-Zip...</value>
+  </data>
+  <data name="HashcatVerificationFailed" xml:space="preserve">
+    <value>hashcat reported a match but 7-Zip rejected it; falling back to the built-in engine.</value>
+  </data>
+  <data name="HashcatExhausted" xml:space="preserve">
+    <value>hashcat finished all {0} candidates without a match.</value>
+  </data>
+  <data name="HashcatFailedFallback" xml:space="preserve">
+    <value>hashcat could not finish ({0}); falling back to the built-in engine.</value>
+  </data>
+  <data name="HashcatNormalized" xml:space="preserve">
+    <value>hashcat input was normalized: {0}</value>
   </data>
 </root>

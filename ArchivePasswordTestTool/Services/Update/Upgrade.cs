@@ -1,56 +1,10 @@
 using ArchivePasswordTestTool.Properties;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ArchivePasswordTestTool
 {
-    /// <summary>GitHub Release 最新版信息（仅提取所需字段）</summary>
-    internal sealed class UpgradeReleasesInfo
-    {
-        [JsonPropertyName("tag_name")]
-        public string? TagName { get; set; }
-
-        [JsonPropertyName("html_url")]
-        public string? HtmlUrl { get; set; }
-
-        [JsonPropertyName("assets")]
-        public List<UpgradeAsset>? Assets { get; set; }
-
-        /// <summary>首个可下载的 exe 资产（单文件发布的唯一产物）</summary>
-        public UpgradeAsset? MainAsset =>
-            Assets?.FirstOrDefault(asset =>
-                asset.Name is not null
-                && asset.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                && (!string.IsNullOrWhiteSpace(asset.BrowserDownloadUrl) || !string.IsNullOrWhiteSpace(asset.Url)));
-    }
-
-    /// <summary>Release 附件（GitHub 会自动提供 digest，用于校验下载完整性）</summary>
-    internal sealed class UpgradeAsset
-    {
-        [JsonPropertyName("name")]
-        public string? Name { get; set; }
-
-        [JsonPropertyName("size")]
-        public long Size { get; set; }
-
-        [JsonPropertyName("browser_download_url")]
-        public string? BrowserDownloadUrl { get; set; }
-
-        /// <summary>
-        /// API 形式的资产地址（<c>api.github.com/.../releases/assets/{id}</c>）。
-        /// 带上 <c>Accept: application/octet-stream</c> 时它直接 302 到下载 CDN，
-        /// 是 <see cref="BrowserDownloadUrl"/> 走不通时的可行替代（见 <c>Upgrade.DownloadFile</c>）。
-        /// </summary>
-        [JsonPropertyName("url")]
-        public string? Url { get; set; }
-
-        /// <summary>形如 <c>sha256:abcdef...</c>；旧版 Release 可能为空</summary>
-        [JsonPropertyName("digest")]
-        public string? Digest { get; set; }
-    }
-
     /// <summary>更新检查本地配置（config.json）</summary>
     internal sealed class UpgradeConfig
     {
@@ -69,7 +23,6 @@ namespace ArchivePasswordTestTool
     // 源生成序列化：IL 裁剪后反射式 JsonSerializer 被禁用
     [JsonSourceGenerationOptions(WriteIndented = true)]
     [JsonSerializable(typeof(UpgradeConfig))]
-    [JsonSerializable(typeof(UpgradeReleasesInfo))]
     internal partial class UpgradeJsonContext : JsonSerializerContext
     {
     }
@@ -261,7 +214,8 @@ namespace ArchivePasswordTestTool
     /// </summary>
     internal static class Upgrade
     {
-        private const string RepoUrl = "https://api.github.com/repos/dawn-lc/ArchivePasswordTestTool/releases/latest";
+        // 仓库标识（owner/name）：具体 API 地址由 GitHubReleaseApi 拼，本类不再关心 URL 形式
+        private const string RepoSlug = "dawn-lc/ArchivePasswordTestTool";
         private const string ReleasesPageUrl = "https://github.com/dawn-lc/ArchivePasswordTestTool/releases/latest";
         private const string ConfigFolderName = "ArchivePasswordTestTool";
         private const string ConfigFileName = "config.json";
@@ -281,24 +235,6 @@ namespace ArchivePasswordTestTool
         /// 已进入下载阶段时不受此限制（见 <c>WaitForBackgroundTask</c>）。
         /// </summary>
         private static readonly TimeSpan CompletionGrace = TimeSpan.FromSeconds(3);
-
-        /// <summary>
-        /// 下载单文件版本的超时。12MB 在慢速网络上可能要几分钟，
-        /// 与检查请求的 10 秒不可共用同一个值。
-        /// </summary>
-        private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
-
-        /// <summary>
-        /// 下载的建连/握手超时。候选择地址最多试 4 次，若沿用 10 分钟，
-        /// 一个静默丢包的地址能把退出卡住半小时——建连必须快速失败。
-        /// </summary>
-        private static readonly TimeSpan DownloadConnectTimeout = TimeSpan.FromSeconds(30);
-
-        /// <summary>检查请求的超时（API 只返回一个小 JSON）</summary>
-        private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(10);
-
-        /// <summary>下载兜底矩阵的 TLS 模式顺序（空 SNI 优先，失败回退标准握手）</summary>
-        private static readonly bool[] TlsModes = [true, false];
 
         /// <summary>
         /// 后台任务：一次做完「检查 + 下载」。
@@ -527,14 +463,17 @@ namespace ArchivePasswordTestTool
         {
             try
             {
-                var info = FetchLatestRelease();
-                string? tag = info?.TagName;
+                GitHubReleaseResult release = FetchLatestRelease();
 
-                if (string.IsNullOrWhiteSpace(tag))
+                if (release.Info?.TagName is not { Length: > 0 } tag)
                 {
-                    // 请求失败（网络故障、或 GitHub API 限流 403）
+                    // 请求失败（网络故障、或 GitHub API 限流 403）。
+                    // 更新检查是尽力而为：这里静默放弃，下个周期再试，
+                    // 具体原因不影响用户当前的操作。
                     return null;
                 }
+
+                GitHubReleaseInfo info = release.Info;
 
                 // 无人值守（管道/无输入）：下载了也没人消费，还白占带宽
                 if (Console.IsInputRedirected)
@@ -548,7 +487,7 @@ namespace ArchivePasswordTestTool
                     return null;
                 }
 
-                UpgradeAsset? asset = info!.MainAsset;
+                GitHubAsset? asset = info.MainAsset;
                 if (asset is null)
                 {
                     // 该 Release 没有可下载 exe（例如手工创建的 Release）：结束时引导到发布页
@@ -564,8 +503,12 @@ namespace ArchivePasswordTestTool
                     string downloading = PendingUpdate.DownloadingPath;
                     PendingUpdate.TryDelete(downloading);
 
-                    DownloadFile(asset, downloading);
-                    VerifyDownload(downloading, asset);
+                    AssetDownloadResult result = AssetDownloader.Download(asset, downloading);
+                    if (!result.Success)
+                    {
+                        PendingUpdate.TryDelete(downloading);
+                        return new UpdateOutcome { Tag = tag, HtmlUrl = info.HtmlUrl, Error = result.Error };
+                    }
 
                     PendingUpdate.TryDelete(PendingUpdate.ReadyPath);
                     File.Move(downloading, PendingUpdate.ReadyPath);
@@ -574,8 +517,8 @@ namespace ArchivePasswordTestTool
                 }
                 catch (Exception ex)
                 {
-                    // 目录只读（如装在 Program Files）、磁盘满、网络中断、校验失败等：
-                    // 收走半截文件，失败原因留到结束时提示
+                    // 目录只读（如装在 Program Files）、磁盘满等：收走半截文件，
+                    // 失败原因留到结束时提示
                     PendingUpdate.TryDelete(PendingUpdate.DownloadingPath);
 
                     return new UpdateOutcome { Tag = tag, HtmlUrl = info.HtmlUrl, Error = ex.Message };
@@ -652,40 +595,6 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 校验下载文件：优先比对 GitHub 提供的 digest（sha256），
-        /// 缺失 digest 时退化为大小校验（老版本 Release 可能没有该字段）。
-        /// 不通过即抛异常——失败原因直接进入提示文案，无需另设返回值。
-        /// </summary>
-        internal static void VerifyDownload(string filePath, UpgradeAsset asset)
-        {
-            var file = new FileInfo(filePath);
-            if (!file.Exists || file.Length == 0)
-            {
-                throw new InvalidDataException("downloaded file is empty");
-            }
-
-            if (asset.Size > 0 && file.Length != asset.Size)
-            {
-                throw new InvalidDataException($"size mismatch: expected {asset.Size}, got {file.Length}");
-            }
-
-            const string Sha256Prefix = "sha256:";
-            if (asset.Digest is { } digest
-                && digest.StartsWith(Sha256Prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                using var stream = File.OpenRead(filePath);
-                string actual = Convert.ToHexString(SHA256.HashData(stream));
-                string expected = digest[Sha256Prefix.Length..];
-
-                if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException("sha256 mismatch");
-                }
-            }
-            // 没有 digest 只能信大小；体积相同即认为可用（失败会在下个启动被 TryApply 回滚）
-        }
-
-        /// <summary>
         /// 是否为本地开发构建（未注入版本号，见 Program.VersionType）。
         /// 这类构建必然「旧于」任何线上发布版，检查只会产生无意义的更新提示。
         /// 判定依据是显式的版本类型标记而非「版本号是否为 0」：后者在版本元数据
@@ -696,121 +605,11 @@ namespace ArchivePasswordTestTool
             string.Equals(Program.VersionType, Program.DevelopmentVersionType, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// 获取最新 Release：优先空 SNI（规避按域名嗅探阻断的中间设备），
-        /// 失败则回退普通 TLS 连接（个别网络可能对无 SNI 更严格）
+        /// 查本仓库的最新 Release（空 SNI 优先，失败回退标准握手）。
+        /// 具体实现已下沉到 <see cref="GitHubReleaseApi"/>——查 Release 与
+        /// 「怎么用这个结果」是两件事，后者才是本类关心的。
         /// </summary>
-        private static UpgradeReleasesInfo? FetchLatestRelease()
-        {
-            try
-            {
-                return FetchLatestRelease(useEmptySni: true);
-            }
-            catch
-            {
-                // 空 SNI 失败（DNS/连接/证书链问题）→ 回退标准握手
-            }
-
-            try
-            {
-                return FetchLatestRelease(useEmptySni: false);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static UpgradeReleasesInfo? FetchLatestRelease(bool useEmptySni)
-        {
-            using var http = useEmptySni
-                ? HttpTransport.CreateClient(CheckTimeout)
-                : HttpTransport.CreateStandardClient(CheckTimeout);
-
-            using var response = http.GetAsync(RepoUrl).GetAwaiter().GetResult();
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            var body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-            return JsonSerializer.Deserialize(body, UpgradeJsonContext.Default.UpgradeReleasesInfo);
-        }
-
-        /// <summary>
-        /// 下载资产到指定路径：多个候选地址 × 两种 TLS 模式的兜底矩阵，任一成功即返回。
-        /// <para>
-        /// 候选一：API 资产地址（<c>api.github.com/.../releases/assets/{id}</c> + 
-        /// <c>Accept: application/octet-stream</c>，会 302 到下载 CDN）。它比
-        /// <c>browser_download_url</c> 更可靠：部分网络环境只阻断 <c>github.com</c>
-        /// 而 <c>api.github.com</c> 可用（实测：能查到新版本、却卡在下载握手）。
-        /// </para>
-        /// <para>
-        /// 两种 TLS 模式：空 SNI 优先（防按域名嗅探），失败回退标准握手——
-        /// 与 <see cref="FetchLatestRelease"/> 对称，不对称就会出现「发现得了却下不下来」。
-        /// 空 SNI 下主机名不匹配无从察觉，但内容由 <see cref="VerifyDownload"/> 的
-        /// sha256 digest 兜底，比 API 响应本身更安全。
-        /// </para>
-        /// </summary>
-        private static void DownloadFile(UpgradeAsset asset, string destination)
-        {
-            Exception? lastError = null;
-
-            foreach ((string? Url, bool AcceptOctetStream) candidate in DownloadCandidates(asset))
-            {
-                foreach (bool useEmptySni in TlsModes)
-                {
-                    try
-                    {
-                        DownloadFile(candidate.Url!, destination, useEmptySni, candidate.AcceptOctetStream);
-                        return;
-                    }
-                    catch (Exception ex)
-                    {
-                        // 半截文件必须清掉：下一次尝试会重新 File.Create 覆盖，
-                        // 但残留文件可能在全部失败后被误认为下载成功
-                        lastError = ex;
-                        PendingUpdate.TryDelete(destination);
-                    }
-                }
-            }
-
-            throw lastError ?? new InvalidOperationException("no download url in release asset");
-        }
-
-        /// <summary>候选下载地址，按可靠性降序（API 地址在前）</summary>
-        private static IEnumerable<(string? Url, bool AcceptOctetStream)> DownloadCandidates(UpgradeAsset asset)
-        {
-            if (!string.IsNullOrWhiteSpace(asset.Url))
-            {
-                yield return (asset.Url, true);
-            }
-
-            if (!string.IsNullOrWhiteSpace(asset.BrowserDownloadUrl))
-            {
-                yield return (asset.BrowserDownloadUrl, false);
-            }
-        }
-
-        private static void DownloadFile(string url, string destination, bool useEmptySni, bool acceptOctetStream)
-        {
-            using var http = useEmptySni
-                ? HttpTransport.CreateClient(DownloadTimeout, DownloadConnectTimeout)
-                : HttpTransport.CreateStandardClient(DownloadTimeout, DownloadConnectTimeout);
-
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (acceptOctetStream)
-            {
-                // 必须显式声明：否则 api.github.com 会把资产当元数据返回 JSON（200 却下错东西）
-                request.Headers.Accept.ParseAdd("application/octet-stream");
-            }
-
-            using var response = http.Send(request, HttpCompletionOption.ResponseHeadersRead);
-            _ = response.EnsureSuccessStatusCode();
-
-            using var source = response.Content.ReadAsStream();
-            using var target = File.Create(destination);
-            source.CopyTo(target);
-        }
+        private static GitHubReleaseResult FetchLatestRelease() => GitHubReleaseApi.FetchLatest(RepoSlug);
 
         /// <summary>用系统默认浏览器打开发布页；失败仅提示</summary>
         private static void OpenReleasesPage(string url)

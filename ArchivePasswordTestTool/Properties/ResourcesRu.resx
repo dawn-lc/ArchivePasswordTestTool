@@ -403,6 +403,12 @@
   <data name="FastFilterActive" xml:space="preserve">
     <value>Быстрый фильтр ожидает содержимое {0} по расширению записи: расшифровывается только первый блок и сравнивается с сигнатурами, а совпадения всё равно проверяются полным тестом 7-Zip.</value>
   </data>
+  <data name="FastFilterActiveHeader" xml:space="preserve">
+    <value>Быстрый фильтр проверяет собственную структуру зашифрованных данных (контрольную сумму зашифрованного заголовка, структуру потока сжатия или верификатор пароля), не полагаясь на имена файлов. Совпадение всё равно подтверждается полной проверкой 7-Zip.</value>
+  </data>
+  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
+    <value>Быстрый фильтр проверяет саму зашифрованную структуру, а не содержимое файла. На необычных архивах такой критерий может ошибаться (крайне маловероятно, но не исключено). Полная расшифровка даст окончательный ответ.</value>
+  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>Быстрый фильтр отклонил все пароли</value>
   </data>
@@ -434,9 +440,69 @@
     <value>Пароль не найден (быстрый фильтр)</value>
   </data>
   <data name="ResultSignatureFilteredNote" xml:space="preserve">
-    <value>Быстрый фильтр отклонил все кандидаты только по сигнатуре, полная проверка не выполнялась, поэтому результат не окончателен: если расширение записи не соответствует её реальному содержимому, правильный пароль мог быть пропущен. Добавьте -FallbackFullDecode, чтобы форсировать проверку.</value>
+    <value>Быстрый фильтр отклонил все кандидаты без полной проверки, поэтому результат не окончателен: его критерий (сигнатура формата файла или контрольная сумма самого зашифрованного заголовка) может ошибаться на необычных архивах, и тогда правильный пароль мог быть пропущен. Добавьте -FallbackFullDecode, чтобы форсировать проверку.</value>
   </data>
   <data name="SlowFullDecodeWarning" xml:space="preserve">
     <value>Архив зашифрован без сжатия (store), имена файлов не зашифрованы: поэтому каждый неверный пароль требует полной расшифровки данных ({0} на попытку), и только CRC файла может его отклонить. Ожидаемое время для текущего словаря: примерно {1}. Это ограничение формата — увеличение параллелизма не поможет (узкое место — пропускная способность памяти, а не вывод ключа). Рассмотрите использование меньшего словаря.</value>
+  </data>
+  <data name="HashcatDownloading" xml:space="preserve">
+    <value>Загрузка hashcat {0}... Это выполняется один раз, затем результат переиспользуется.</value>
+  </data>
+  <data name="HashcatExtracting" xml:space="preserve">
+    <value>Распаковка hashcat...</value>
+  </data>
+  <data name="HashcatInstalled" xml:space="preserve">
+    <value>hashcat готов ({0} файлов распаковано).</value>
+  </data>
+  <data name="HashcatExecutableMissing" xml:space="preserve">
+    <value>Распаковка завершена, но hashcat.exe отсутствует. Возможно, антивирус поместил его в карантин — добавьте каталог кэша в исключения и повторите попытку.</value>
+  </data>
+  <data name="HashcatIncompleteExtract" xml:space="preserve">
+    <value>Распаковка неполная: отсутствует {0}. Возможно, антивирус удалил файл — добавьте каталог кэша в исключения и повторите попытку.</value>
+  </data>
+  <data name="HashcatReleaseUnavailable" xml:space="preserve">
+    <value>Не удалось получить сведения о выпуске hashcat {0}: {1}</value>
+  </data>
+  <data name="HashcatReleaseRateLimited" xml:space="preserve">
+    <value>GitHub отклонил запрос: анонимная квота API (60 запросов в час на IP-адрес) для этого сетевого выхода исчерпана. Укажите GitHub-токен в переменной среды {0} и повторите попытку — квота вырастет до 5000 запросов в час. Подробности: {1}</value>
+  </data>
+  <data name="HashcatAssetMissing" xml:space="preserve">
+    <value>В выпуске hashcat {1} нет файла {0}.</value>
+  </data>
+  <data name="HashcatModesUnsupported" xml:space="preserve">
+    <value>Загруженная версия hashcat {0} не поддерживает нужные этому инструменту режимы ({1}), поэтому её нельзя использовать для подбора. Это ограничение данной версии hashcat, а не инструмента: повторите попытку после выхода версии с поддержкой этих режимов.</value>
+  </data>
+  <data name="HashcatProgressWithRate" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="HashcatOfferDetail" xml:space="preserve">
+    <value>Обнаружен графический адаптер: {0}. hashcat может выполнять вывод ключа на GPU. При первом запуске hashcat загружается с GitHub (около {1}, около {2} на диске, только один раз).</value>
+  </data>
+  <data name="HashcatOfferPrompt" xml:space="preserve">
+    <value>Проверить с помощью hashcat (GPU)?</value>
+  </data>
+  <data name="HashcatExplicitUnavailable" xml:space="preserve">
+    <value>hashcat нельзя использовать для этого архива: {0}</value>
+  </data>
+  <data name="HashcatPreparing" xml:space="preserve">
+    <value>Подготовка hashcat (при первом запуске загружается около {0} с GitHub; далее используется повторно)...</value>
+  </data>
+  <data name="HashcatInstallFailed" xml:space="preserve">
+    <value>Не удалось подготовить hashcat: {0}</value>
+  </data>
+  <data name="HashcatVerifying" xml:space="preserve">
+    <value>hashcat сообщил о совпадении. Проверка через 7-Zip...</value>
+  </data>
+  <data name="HashcatVerificationFailed" xml:space="preserve">
+    <value>hashcat сообщил о совпадении, но 7-Zip его отклонил; возврат к встроенному движку.</value>
+  </data>
+  <data name="HashcatExhausted" xml:space="preserve">
+    <value>hashcat перебрал все кандидаты ({0}) без совпадений.</value>
+  </data>
+  <data name="HashcatFailedFallback" xml:space="preserve">
+    <value>hashcat не смог завершить работу ({0}); возврат к встроенному движку.</value>
+  </data>
+  <data name="HashcatNormalized" xml:space="preserve">
+    <value>Входные данные для hashcat нормализованы: {0}</value>
   </data>
 </root>

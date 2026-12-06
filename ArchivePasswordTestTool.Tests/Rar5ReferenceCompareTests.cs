@@ -9,7 +9,7 @@ namespace ArchivePasswordTestTool.Tests;
 /// <para>
 /// 为什么需要它：合成写入器的正确性判据有两层。第一层是「7-Zip 能打开」，但它只能证明没写坏，
 /// 不能证明写对了——某个字段位置偏差只要不致命，7-Zip 往往会容忍。第二层就是本测试：
-/// 把同一份载荷分别交给参考实现和自产代码，再用<b>同一个</b> <see cref="Rar5HeaderReader"/> 解析两边，
+/// 把同一份载荷分别交给参考实现和自产代码，再用<b>同一个</b> <see cref="Rar5HeaderInspector"/> 解析两边，
 /// 要求语义字段逐项一致、Header CRC32 全部自洽。参考实现本身就是格式的权威定义，
 /// 所以这一层能抓到「7-Zip 恰好容忍了」的偏差。
 /// </para>
@@ -42,7 +42,7 @@ public sealed class Rar5ReferenceCompareTests(ITestOutputHelper output)
         string? rarExe = FindWinRarExe();
         if (rarExe is null)
         {
-            output.WriteLine($"本机未找到 WinRAR（默认目录或 {WinRarPathVariable}），对照未执行；CI 上属正常，装有 WinRAR 时应通过。");
+            output.WriteLine($"未找到 WinRAR（默认目录或 {WinRarPathVariable}），对照未执行；CI 上属正常，装有 WinRAR 时应通过。");
             return;
         }
 
@@ -74,37 +74,37 @@ public sealed class Rar5ReferenceCompareTests(ITestOutputHelper output)
             byte[] realBytes = File.ReadAllBytes(realPath);
             byte[] syntheticBytes = File.ReadAllBytes(syntheticPath);
 
-            IReadOnlyList<Rar5Header> realHeaders = Rar5HeaderReader.Read(realBytes);
-            IReadOnlyList<Rar5Header> syntheticHeaders = Rar5HeaderReader.Read(syntheticBytes);
+            IReadOnlyList<Rar5InspectedHeader> realHeaders = Rar5HeaderInspector.Read(realBytes);
+            IReadOnlyList<Rar5InspectedHeader> syntheticHeaders = Rar5HeaderInspector.Read(syntheticBytes);
 
             // ① 解析器必须对真实归档同样自洽 —— 这条同时反证了 headerSize 语义与 CRC 覆盖范围的理解
             Assert.All(realHeaders, header => Assert.True(
-                Rar5HeaderReader.CrcMatches(realBytes, header),
+                Rar5HeaderInspector.CrcMatches(realBytes, header),
                 $"参考归档的头部 @0x{header.Offset:X4} CRC 不匹配，说明解析规则与真实格式不符"));
 
             Assert.All(syntheticHeaders, header => Assert.True(
-                Rar5HeaderReader.CrcMatches(syntheticBytes, header),
+                Rar5HeaderInspector.CrcMatches(syntheticBytes, header),
                 $"合成归档的头部 @0x{header.Offset:X4} CRC 不匹配"));
 
             // ② 头部类型序列一致。忽略 Service：真实 WinRAR 会额外写 QO（快速打开）等服务头，合成归档不需要
-            var realStructure = realHeaders.Where(h => h.Type != Rar5HeaderReader.TypeService).Select(h => h.Type).ToList();
-            var syntheticStructure = syntheticHeaders.Where(h => h.Type != Rar5HeaderReader.TypeService).Select(h => h.Type).ToList();
+            var realStructure = realHeaders.Where(h => h.Type != Rar5HeaderInspector.TypeService).Select(h => h.Type).ToList();
+            var syntheticStructure = syntheticHeaders.Where(h => h.Type != Rar5HeaderInspector.TypeService).Select(h => h.Type).ToList();
 
             Assert.Equal(syntheticStructure, realStructure);
             Assert.Equal(
-                [Rar5HeaderReader.TypeMain, Rar5HeaderReader.TypeFile, Rar5HeaderReader.TypeEndOfArchive],
+                [Rar5HeaderInspector.TypeMain, Rar5HeaderInspector.TypeFile, Rar5HeaderInspector.TypeEndOfArchive],
                 syntheticStructure);
 
             // ③ 主头
-            Rar5Header realMainHeader = realHeaders.First(h => h.Type == Rar5HeaderReader.TypeMain);
-            Rar5Header syntheticMainHeader = syntheticHeaders.First(h => h.Type == Rar5HeaderReader.TypeMain);
+            Rar5InspectedHeader realMainHeader = realHeaders.First(h => h.Type == Rar5HeaderInspector.TypeMain);
+            Rar5InspectedHeader syntheticMainHeader = syntheticHeaders.First(h => h.Type == Rar5HeaderInspector.TypeMain);
 
             Assert.Equal(realMainHeader.ArchiveFlags, syntheticMainHeader.ArchiveFlags);
             Assert.Null(syntheticMainHeader.VolumeNumber);
 
             // ④ 文件头：语义字段逐项对齐
-            Rar5Header realFile = realHeaders.First(h => h.Type == Rar5HeaderReader.TypeFile);
-            Rar5Header syntheticFile = syntheticHeaders.First(h => h.Type == Rar5HeaderReader.TypeFile);
+            Rar5InspectedHeader realFile = realHeaders.First(h => h.Type == Rar5HeaderInspector.TypeFile);
+            Rar5InspectedHeader syntheticFile = syntheticHeaders.First(h => h.Type == Rar5HeaderInspector.TypeFile);
 
             Assert.Equal(realFile.Name, syntheticFile.Name);
             Assert.Equal(realFile.UnpackedSize, syntheticFile.UnpackedSize);
@@ -113,13 +113,13 @@ public sealed class Rar5ReferenceCompareTests(ITestOutputHelper output)
             Assert.Equal(realFile.CompressionInfo, syntheticFile.CompressionInfo);
             Assert.Equal(realFile.HostOs, syntheticFile.HostOs);
 
-            Assert.True(realFile.HasFileFlag(Rar5HeaderReader.FileFlagCrc32), "参考归档的文件头应带 Data CRC32");
-            Assert.True(syntheticFile.HasFileFlag(Rar5HeaderReader.FileFlagCrc32), "合成归档的文件头应带 Data CRC32");
+            Assert.True(realFile.HasFileFlag(Rar5HeaderInspector.FileFlagCrc32), "参考归档的文件头应带 Data CRC32");
+            Assert.True(syntheticFile.HasFileFlag(Rar5HeaderInspector.FileFlagCrc32), "合成归档的文件头应带 Data CRC32");
 
-            Assert.True(realFile.HasFlag(Rar5HeaderReader.FlagExtraArea));
-            Assert.True(syntheticFile.HasFlag(Rar5HeaderReader.FlagExtraArea));
-            Assert.True(realFile.HasFlag(Rar5HeaderReader.FlagDataArea));
-            Assert.True(syntheticFile.HasFlag(Rar5HeaderReader.FlagDataArea));
+            Assert.True(realFile.HasFlag(Rar5HeaderInspector.FlagExtraArea));
+            Assert.True(syntheticFile.HasFlag(Rar5HeaderInspector.FlagExtraArea));
+            Assert.True(realFile.HasFlag(Rar5HeaderInspector.FlagDataArea));
+            Assert.True(syntheticFile.HasFlag(Rar5HeaderInspector.FlagDataArea));
 
             // ⑤ 文件加密记录：算法与长度一致
             Rar5EncryptionRecord realEncryption = Assert.IsType<Rar5EncryptionRecord>(realFile.FileEncryption);

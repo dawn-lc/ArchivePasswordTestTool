@@ -191,7 +191,7 @@ namespace ArchivePasswordTestTool
                 using var dictionary = new PasswordDictionary(dictionaryPath, onlinePassword: onlinePassword);
                 dictionaryCount = dictionary.Count;
 
-                // 非 UTF-8 字典（典型：简中 Windows 记事本另存的 ANSI/GBK）照旧能正常破解，
+                // 非 UTF-8 字典（典型：记事本另存的 ANSI）照旧能正常破解，
                 // 但要让用户知道密码文本是按哪种编码解读的，否则看到"怪字符"会以为读错了
                 if (dictionary.Encoding.CodePage != Encoding.UTF8.CodePage)
                 {
@@ -221,20 +221,30 @@ namespace ArchivePasswordTestTool
                     dictionaryCount,
                     fastProbe is null ? DisplayParallelism : fastParallelism);
 
-                if (fastProbe is not null)
+                // 在跑本方案之前给一次改用 hashcat 的机会：只有「可导出 + 有显卡」时才会
+                // 打扰用户（详见 HashcatAdvisor）。返回 true 表示已有结论，不再跑本方案。
+                if (TryRunHashcat(options, archiveInfo))
+                {
+                    // hashcat 已跑完（命中或确认穷尽），直接进入结果展示
+                }
+                else if (fastProbe is not null)
                 {
                     // 明确告知走的是"只派生密钥、不解包"的路径：此时"未找到"的语义
-                    // 依赖文件格式签名，用户需要知道这个前提
-                    Ui.WriteWarning(string.Format(Resources.FastFilterActive, fastProbe.ContentFormat));
+                    // 依赖判据，用户需要知道这个前提。签名型与头部自校验型的判据来源不同，
+                    // 文案必须分开（前者依赖扩展名推断，后者与文件名无关）
+                    Ui.WriteWarning(fastProbe.IsSignatureBased
+                        ? string.Format(Resources.FastFilterActive, fastProbe.ContentFormat)
+                        : Resources.FastFilterActiveHeader);
                     RunFastFilter(options.SevenZipDllPath, archiveInfo, dictionary, fastProbe, fastParallelism);
 
                     // 快筛按签名否决了全部候选：结论依赖「正确密码解出的首块必然匹配已知格式」，
                     // 扩展名撒谎或载荷被剥头时会漏。这里给用户一次用完整解密复核的机会
                     if (string.IsNullOrEmpty(foundPassword))
                     {
-                        // 复核没做的活，「未找到」就只是签名比对的结论，不是终局：
+                        // 复核没做的活，「未找到」就只是快筛的结论，不是终局：
                         // 结果面板必须把这一点说出来，否则等于把不确定当确定报给用户
-                        signatureFiltered = !TryFallbackToFullDecode(options, archiveInfo, onlinePassword);
+                        signatureFiltered = !TryFallbackToFullDecode(
+                            options, archiveInfo, onlinePassword, fastProbe.IsSignatureBased);
                     }
                 }
                 else
@@ -493,10 +503,18 @@ namespace ArchivePasswordTestTool
 
                             if (toConfirm.Count > 0)
                             {
-                                context ??= new ArchiveContext(dllPath, archivePath, password: null, archiveInfo);
                                 foreach (string candidate in toConfirm)
                                 {
-                                    if (context.TestPassword(candidate))
+                                    // header 加密的包在 **Open 阶段** 校验密码（IsHeaderEncryption 分支只看 _openResult）。
+                                    // 而复用的「无密码上下文」本身就打不开它，于是每个候选都会得到 false——
+                                    // 正确密码也不例外。这类包必须带该密码重新打开一次，与完整测密路径一致。
+                                    // 其余格式的关键 McC守恒保持在同一个上下文上（打开归档要扫中央目录，不复用会很慢）
+                                    bool ok = archiveInfo.IsHeaderEncryption
+                                        ? VerifyPasswordWithSevenZip(dllPath, archiveInfo, candidate)
+                                        : (context ??= new ArchiveContext(dllPath, archivePath, password: null, archiveInfo))
+                                            .TestPassword(candidate);
+
+                                    if (ok)
                                     {
                                         foundPassword = candidate;
                                         stopwatch.Stop();
@@ -545,7 +563,7 @@ namespace ArchivePasswordTestTool
         /// </para>
         /// </summary>
         /// <returns>是否真的执行了完整复核。返回 false 表示「未找到」这个结论仍只来自签名比对。</returns>
-        private bool TryFallbackToFullDecode(Options options, ArchiveInfo archiveInfo, string? onlinePassword)
+        private bool TryFallbackToFullDecode(Options options, ArchiveInfo archiveInfo, string? onlinePassword, bool signatureBased)
         {
             TimeSpan estimate = CostEstimate.Estimate(dictionaryCount, archiveInfo.FailurePathBytes);
 
@@ -562,7 +580,7 @@ namespace ArchivePasswordTestTool
             else if (interactive)
             {
                 // 先摆出「为什么可能漏 / 两个选项各自代价」，再问。单句询问无法支撑这个决定
-                Ui.WriteFastFilterExhausted(estimate);
+                Ui.WriteFastFilterExhausted(estimate, signatureBased);
                 proceed = InteractivePrompts.ConfirmSingleKey(
                     $"[yellow]{Ui.Escape(Resources.FallbackFullDecodePrompt)}[/]", defaultYes: false);
             }
@@ -604,6 +622,207 @@ namespace ArchivePasswordTestTool
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// 视情况改用 hashcat 测密，返回是否已给出结论。
+        /// <para>
+        /// 两个条件同时成立才会向用户提供（<see cref="Hashcat.HashcatAdvisor"/>）：归档可导出、本机有硬件显卡。
+        /// <c>-UseHashcat</c> 跳过自动判定与询问，<c>-NoHashcat</c> 完全禁用；自动建议路径下无人值守
+        /// （输入/输出被重定向）时不擅自下载。
+        /// </para>
+        /// <para>
+        /// 返回 <see langword="true"/> 时已经设好 <see cref="foundPassword"/> / <see cref="testedCount"/>，
+        /// 调用方不得再跑本方案；返回 <see langword="false"/> 时一切保持原样，调用方继续走原有路径
+        /// （hashcat 不可用、被拒绝、出错、或复核不通过都属此类——失败一律回退，不中断测密）。
+        /// </para>
+        /// </summary>
+        private bool TryRunHashcat(Options options, ArchiveInfo archiveInfo)
+        {
+            if (options.NoHashcat)
+            {
+                return false;
+            }
+
+            IReadOnlyList<string> volumePaths = ArchiveContext.TryGetVolumePaths(archivePath, out List<string> volumes)
+                ? volumes
+                : [archivePath];
+
+            // 导出判定放在询问之前：导不出来就没有「改用 hashcat」这个选项。
+            // 它只读头部的少量字节，不会把整个归档扫一遍
+            Hashcat.HashcatExport export;
+            try
+            {
+                export = Hashcat.HashcatExporter.TryExport(volumePaths, archiveInfo);
+            }
+            catch (Exception ex)
+            {
+                Ui.WriteMuted(ex.Message);
+                return false;
+            }
+
+            // 用户显式要求时，必须如实说明为什么做不到，而不是静默回退
+            if (options.UseHashcat && !export.IsSupported)
+            {
+                Ui.WriteWarning(string.Format(
+                    Resources.HashcatExplicitUnavailable,
+                    export.Detail ?? export.Reason.ToString()));
+                return false;
+            }
+
+            Hashcat.HashcatDeviceInfo device = Hashcat.HashcatDeviceProbe.Detect();
+
+            if (!options.UseHashcat)
+            {
+                // 只看「能不能导出」与「有没有显卡」：这两条成立时 hashcat 必然更快，
+                // 快多少取决于显卡型号，不拿来当门槛（见 HashcatAdvisor 的说明）
+                Hashcat.HashcatAdvice advice = Hashcat.HashcatAdvisor.Advise(export.IsSupported, device);
+
+                if (advice != Hashcat.HashcatAdvice.Offer)
+                {
+                    return false;
+                }
+
+                // 无人值守（管道 / CI）时不擅自下载上百 MB：那既没人确认，也可能拖垮流水线
+                bool interactive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
+                if (!interactive)
+                {
+                    return false;
+                }
+
+                Ui.WriteHashcatOffer(device.Name!);
+
+                if (!InteractivePrompts.ConfirmSingleKey(
+                        $"[yellow]{Ui.Escape(Resources.HashcatOfferPrompt)}[/]", defaultYes: false))
+                {
+                    return false;
+                }
+            }
+
+            Ui.WriteMuted(string.Format(
+                Resources.HashcatPreparing, Hashcat.HashcatAdvisor.ApproximateDownloadSize));
+
+            stopwatch.Restart();
+
+            Hashcat.HashcatSessionResult session = RunHashcatSession(options, archiveInfo, volumePaths);
+
+            // 规范化是「我们替用户做的取舍」，必须说清楚，否则他会以为拿到的是整个归档的结果
+            foreach (string note in session.Notes)
+            {
+                Ui.WriteMuted(string.Format(Resources.HashcatNormalized, note));
+            }
+
+            switch (session.Attempt)
+            {
+                case Hashcat.HashcatAttempt.Cracked:
+                    Ui.WriteMuted(Resources.HashcatVerifying);
+                    if (VerifyPasswordWithSevenZip(options.SevenZipDllPath, archiveInfo, session.Password!))
+                    {
+                        foundPassword = session.Password;
+                        testedCount = session.PasswordCount;
+                        stopwatch.Stop();
+                        return true;
+                    }
+
+                    // hashcat 说命中但 7-Zip 不认：结论不可信，回退本方案重测
+                    Ui.WriteWarning(Resources.HashcatVerificationFailed);
+                    return false;
+
+                case Hashcat.HashcatAttempt.Exhausted:
+                    // hashcat 是完整验证（KDF + 校验值），它的「没找到」就是终局，
+                    // 不像签字筛选那样只代表「签名不符」
+                    testedCount = session.PasswordCount;
+                    signatureFiltered = false;
+                    stopwatch.Stop();
+                    Ui.WriteWarning(string.Format(
+                        Resources.HashcatExhausted, session.PasswordCount.ToString("N0")));
+                    return true;
+
+                case Hashcat.HashcatAttempt.Unavailable:
+                    Ui.WriteWarning(string.Format(Resources.HashcatInstallFailed, session.Error));
+                    return false;
+
+                default:
+                    Ui.WriteWarning(string.Format(Resources.HashcatFailedFallback, session.Error));
+                    return false;
+            }
+        }
+
+        /// <summary>跑一次 hashcat，并在进度条里展示它的实时速度</summary>
+        private Hashcat.HashcatSessionResult RunHashcatSession(
+            Options options,
+            ArchiveInfo archiveInfo,
+            IReadOnlyList<string> volumePaths)
+        {
+            Hashcat.HashcatSessionResult result = null!;
+
+            // 不用 Spectre 的 RateColumn：它的采样来自我们自己的推进量，而 hashcat 的推进量
+            // 在整词表攻击里长时间不动（见下方注释），速度只能来自 hashcat 自己报的数；
+            // 百分比同理，拿不到中间值就不显示那一列
+            CreateProgress(showRate: false, showPercentage: false).Start(ctx =>
+            {
+                var task = ctx.AddTask(Resources.TestingPasswordProgress, maxValue: Math.Max(1, dictionaryCount));
+
+                // 首次运行要先下载并解压 hashcat：那段时间没有候选进度，用不确定态表示「在干活」
+                task.IsIndeterminate = true;
+
+                result = Hashcat.HashcatSession.Run(
+                    options.SevenZipDllPath,
+                    volumePaths,
+                    archiveInfo,
+                    dictionaryPath,
+                    onProgress: progress =>
+                    {
+                        // 慢哈希 + 整份词表的字典攻击，hashcat 把词表当作一轮交给设备，
+                        // progress 与 restore_point 全程都是 0，直到整轮结束才一次性跳到总数。
+                        // 实测 20 万条 / 24 秒的运行里收到的每条状态都是 [0, 200000]。
+                        // 所以 Done 为 0 时保留不确定态，而不是把进度条钉在 0%——
+                        // 按速度乘时间推算一个百分比看似好看，实际是把估算当成了进度。
+                        if (progress.Done > 0)
+                        {
+                            task.IsIndeterminate = false;
+                            task.Value = Math.Min(progress.Done, task.MaxValue);
+                            ConsoleTitle.ShowProgress(Resources.TestingPasswordProgress, task.Value, task.MaxValue);
+                        }
+
+                        // 速度是实时的，写进描述让用户知道它确实在跑
+                        if (progress.SpeedPerSecond > 0)
+                        {
+                            task.Description = string.Format(
+                                Resources.HashcatProgressWithRate,
+                                Resources.TestingPasswordProgress,
+                                RateColumn.FormatRate(progress.SpeedPerSecond));
+                        }
+                    });
+            });
+
+            return result;
+        }
+
+        /// <summary>
+        /// 用 7-Zip 复核 hashcat 给出的候选密码。
+        /// <para>
+        /// 与快速判错同一条原则：<b>筛选结果永远不当结论</b>。这里重新打开一次归档并测试该密码——
+        /// header 加密的包用正确密码打开不会抛异常，其余包逐个条目校验 CRC。
+        /// </para>
+        /// </summary>
+        private bool VerifyPasswordWithSevenZip(string dllPath, ArchiveInfo archiveInfo, string password)
+        {
+            try
+            {
+                using var context = new ArchiveContext(dllPath, archivePath, password, archiveInfo);
+                return context.TestPassword(password);
+            }
+            catch (ArchivePasswordException)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                // 复核本身出错时不把候选当结论，回退本方案更安全
+                Ui.WriteMuted(ex.Message);
+                return false;
+            }
         }
 
         /// <summary>
@@ -727,16 +946,24 @@ namespace ArchivePasswordTestTool
         /// <paramref name="showRate" /> 只对测密有意义：哈希进度是按字节推进的，「个/秒」没有语义，
         /// 测密才需要让用户实时看到当前速度。速度列紧跟在进度条+百分比之后。
         /// </para>
+        /// <para>
+        /// <paramref name="showPercentage" /> 为 <see langword="false"/> 时不给百分比列：hashcat 的整词表攻击
+        /// 全程只能给出 0%，而百分比列不看不确定态，会老实显示「0%」——那会让人以为它没开始。
+        /// </para>
         /// 重定向/非终端环境下 Spectre 自动退化，测试安全。
         /// </summary>
-        private static Progress CreateProgress(bool showRate = false)
+        private static Progress CreateProgress(bool showRate = false, bool showPercentage = true)
         {
             List<ProgressColumn> columns =
             [
                 new TaskDescriptionColumn(),
-                new ProgressBarColumn(),
-                new PercentageColumn()
+                new ProgressBarColumn()
             ];
+
+            if (showPercentage)
+            {
+                columns.Add(new PercentageColumn());
+            }
 
             if (showRate)
             {

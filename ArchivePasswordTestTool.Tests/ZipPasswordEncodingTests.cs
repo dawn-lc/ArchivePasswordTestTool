@@ -8,7 +8,7 @@ namespace ArchivePasswordTestTool.Tests;
 /// <summary>
 /// 锁定 ZIP 密码字节编码的实测结论（docs/ONLINE-SHARE-PROOF.md §5.2）。
 /// <para>
-/// 结论：7-Zip 用 <c>WideCharToMultiByte(CP_ACP, …)</c> 把密码字符串转成字节——即**本机的 ANSI 代码页**，
+/// 结论：7-Zip 用 <c>WideCharToMultiByte(CP_ACP, …)</c> 把密码字符串转成字节——即**当前运行机器的 ANSI 代码页**，
 /// 不是 UTF-8，不是低字节截断，也不是 UTF-16LE。源码依据是 <c>Archive/Zip/ZipHandler.cpp</c> 的
 /// <c>CZipDecoder::Decode</c>，其中按 HostOS 走 UTF-8 的分支整段被 <c>#if 0</c> 关掉。
 /// </para>
@@ -44,13 +44,13 @@ public sealed class ZipPasswordEncodingTests(TestDataFixture fx)
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
-    /// <summary>7-Zip 用本机 ACP 编码密码；其它三种常见「猜法」都必须被拒</summary>
+    /// <summary>7-Zip 用当前机器 ACP 编码密码；其它三种常见「猜法」都必须被拒</summary>
     [Fact]
     public void SevenZipUsesAnsiCodePageForZipPasswordBytes()
     {
         byte[] ansiBytes = EncodeWithAnsiCodePage(NonAsciiPassword);
 
-        Assert.True(TryOpen(NonAsciiPassword, ansiBytes), $"7-Zip 没能用 ACP{GetAnsiCodePage()} 编码的字节解开归档，说明本机 7-Zip 的密码编码假设不成立");
+        Assert.True(TryOpen(NonAsciiPassword, ansiBytes), $"7-Zip 没能用 ACP{GetAnsiCodePage()} 编码的字节解开归档，说明 7-Zip 的密码编码假设不成立");
 
         foreach ((string label, byte[] bytes) in GetAlternativeEncodings(NonAsciiPassword))
         {
@@ -59,7 +59,7 @@ public sealed class ZipPasswordEncodingTests(TestDataFixture fx)
                 continue;
             }
 
-            Assert.False(TryOpen(NonAsciiPassword, bytes), $"{label} 编码不该被 7-Zip 接受（本机 ACP = {GetAnsiCodePage()}）");
+            Assert.False(TryOpen(NonAsciiPassword, bytes), $"{label} 编码不该被 7-Zip 接受（当前 ACP = {GetAnsiCodePage()}）");
         }
     }
 

@@ -33,6 +33,12 @@ internal sealed record Rar5WriterOptions
     /// <summary>是否加密头部（WinRAR 的 -hp）</summary>
     public bool EncryptHeaders { get; init; }
 
+    /// <summary>
+    /// 是否在加密记录里写入 PswCheck（RAR5 的 <c>flags</c> 的 <c>0x01</c> 位）。
+    /// 真实 WinRAR 默认会写；只有它能支撑「不碰数据、只靠 KDF 就判定密码」的验证。
+    /// </summary>
+    public bool IncludePswCheck { get; init; }
+
     /// <summary>头部加密的盐（16 字节）；<see cref="EncryptHeaders"/> 为 true 时必需</summary>
     public byte[]? HeaderSalt { get; init; }
 
@@ -458,21 +464,78 @@ internal static class Rar5ArchiveWriter
     /// <summary>
     /// 文件加密记录（extra area 类型 0x01）：type + version + flags + kdfCount + salt(16) + iv(16) + [check(12)]。
     /// flags 置 0 表示既没有 PswCheck 也不用 tweaked checksums，因此不写 check 字段。
+    /// <para>
+    /// <see cref="Rar5WriterOptions.IncludePswCheck"/> 为 true 时置 flags 的 <c>0x01</c> 位并附上 12 字节：
+    /// <c>HMAC-SHA256(派生密钥, IV)[0..8]</c> + 它自己的 CRC32。这是 RAR5 允许 hashcat 只靠密钥派生就把密码判出来的唯一埋点。
+    /// </para>
     /// </summary>
     private static byte[] BuildFileEncryptionExtra(Rar5WriterOptions options)
     {
         var record = new List<byte>();
         WriteVint(record, 1); // extra 记录类型：FileEncryption
         WriteVint(record, 0); // 加密版本：0 = AES-256
-        WriteVint(record, 0); // 加密标志：无 PswCheck、无 tweaked checksums
+        WriteVint(record, options.IncludePswCheck ? 1UL : 0UL); // 加密标志：0x01 = 含 PswCheck
         record.Add((byte)options.KdfCount);
         record.AddRange(options.DataSalt);
         record.AddRange(options.DataIv);
+
+        if (options.IncludePswCheck)
+        {
+            byte[] pswCheck = ComputePswCheck(options.Password, options.DataSalt, options.DataIv, options.KdfCount);
+            record.AddRange(pswCheck);
+            record.AddRange(BitConverter.GetBytes(ZipCryptoCipher.ComputeCrc32(pswCheck)));
+        }
 
         var extra = new List<byte>(record.Count + 2);
         WriteVint(extra, (ulong)record.Count); // 记录长度覆盖 type 字段到记录末尾
         extra.AddRange(record);
         return [.. extra];
+    }
+
+    /// <summary>
+    /// RAR5 密码校验值。**不是** <c>HMAC(派生密钥, IV)</c>，而是 unrar 的 <c>pbkdf2()</c> 里合成的一条副产物：
+    /// <list type="number">
+    /// <item>以 <c>HMAC-SHA256(密码, 盐 ‖ 00 00 00 01)</c> 为 U₁，做标准 PBKDF2 迭代；</item>
+    /// <item>迭代到第 <c>2^kdfCount</c> 轮得到 AES 密钥；<b>再</b>迭代 16 轮得到 HashKey；<b>再</b>迭代 16 轮得到校验源值；</item>
+    /// <item>把校验源值（32 字节）按 <c>psw[i % 8] ^= value[i]</c> 折叠成 8 字节。</item>
+    /// </list>
+    /// <para>
+    /// 用真实 WinRAR 7.21 的样本标定过：按这个算法重算出的 8 字节与归档里存的一致。
+    /// 早先按「HMAC(密钥, IV)」实现时，导出的 hash 交给真 hashcat 跑不出结果——
+    /// 而 hashcat 不会报错，只会说字典已耗尽。这类错误只能靠「真 hashcat 能破解」这条断言拦住。
+    /// </para>
+    /// </summary>
+    internal static byte[] ComputePswCheck(string password, byte[] salt, byte[] iv, int kdfCount)
+    {
+        _ = iv; // 校验值里不使用 IV（实测：换任何 IV，hashcat 都能破解同一个归档）
+
+        byte[] passwordBytes = Encoding.UTF8.GetBytes(password);
+
+        // 盐后缀是 PBKDF2 的块序号，固定为 1（我们只取 32 字节输出，永远只有第 1 块）
+        byte[] saltData = new byte[salt.Length + 4];
+        salt.CopyTo(saltData, 0);
+        saltData[^1] = 1;
+
+        byte[] u = HMACSHA256.HashData(passwordBytes, saltData);
+        byte[] fn = (byte[])u.Clone();
+
+        int iterations = (1 << kdfCount) + 31;
+        for (int i = 0; i < iterations; i++)
+        {
+            u = HMACSHA256.HashData(passwordBytes, u);
+            for (int k = 0; k < fn.Length; k++)
+            {
+                fn[k] ^= u[k];
+            }
+        }
+
+        byte[] pswCheck = new byte[8];
+        for (int i = 0; i < fn.Length; i++)
+        {
+            pswCheck[i % 8] ^= fn[i];
+        }
+
+        return pswCheck;
     }
 
     private static byte[] BuildArchiveEncryptionHeader(Rar5WriterOptions options)

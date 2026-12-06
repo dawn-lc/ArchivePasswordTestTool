@@ -42,41 +42,94 @@ namespace ArchivePasswordTestTool.Proof
             int outputSize,
             int maxOutputSize)
         {
-            if (properties.Length < 5 || outputSize <= 0 || outputSize > maxOutputSize || input.Length < 5)
+            if (outputSize <= 0 || outputSize > maxOutputSize)
             {
                 return null;
             }
 
-            int packed = properties[0];
-            if (packed >= 9 * 5 * 5)
-            {
-                return null;
-            }
-
-            int lc = packed % 9;
-            int remainder = packed / 9;
-            int lp = remainder % 5;
-            int pb = remainder / 5;
-
-            // 字面量概率表大小 = 0x300 << (lc + lp)：lc+lp 大于 8 时会要到几十 MB，
-            // 而真实归档从不超过 4（默认 0+3），超出即视为异常
-            if (lc + lp > 8)
-            {
-                return null;
-            }
-
-            return DecodeCore(input, outputSize, lc, lp, pb);
-        }
-
-        private static byte[]? DecodeCore(ReadOnlySpan<byte> input, int outputSize, int lc, int lp, int pb)
-        {
-            var state = new DecoderState(input, lc, lp, pb);
-            if (!state.Initialize())
+            if (!TryParseProperties(properties, out int lc, out int lp, out int pb))
             {
                 return null;
             }
 
             byte[] output = new byte[outputSize];
+            return RunCore(input, output, lc, lp, pb, validateOnly: false) ? output : null;
+        }
+
+        /// <summary>
+        /// 只做<b>结构校验</b>：按 LZMA1 语法解出最多 <paramref name="maxOutputBytes"/> 字节，
+        /// 只要期间没有出现结构性矛盾就返回 <see langword="true"/>。
+        /// <para>
+        /// 用途：把「解密后的数据能否作为合法 LZMA1 流被解析」当作密码判据。
+        /// 错误密钥解出的随机字节会在一两个符号内就违反语法（首字节非 0、位置 0 出现匹配、
+        /// 匹配距离越过输出起点、结束标记），而正确密码的流必然合法。
+        /// </para>
+        /// <para>
+        /// <b>输入耗尽必须视为「不确定」而不是「非法」</b>：调用方只取一小段密文，
+        /// 正确密码对应的流几乎必然在解到 <paramref name="maxOutputBytes"/> 之前就被截断。
+        /// 这与 <c>ZipCryptoProbe</c> 的 inflate 校验是同一条原则。
+        /// </para>
+        /// </summary>
+        public static bool TryValidatePrefix(ReadOnlySpan<byte> properties, ReadOnlySpan<byte> input, int maxOutputBytes)
+        {
+            if (maxOutputBytes <= 0)
+            {
+                return false;
+            }
+
+            if (!TryParseProperties(properties, out int lc, out int lp, out int pb))
+            {
+                return false;
+            }
+
+            // 只分配校验所需的缓冲区：判据只依赖前若干字节的语法，不需要整段输出
+            byte[] output = new byte[Math.Min(maxOutputBytes, MaxValidateOutputBytes)];
+            return RunCore(input, output, lc, lp, pb, validateOnly: true);
+        }
+
+        /// <summary>结构校验的输出上限：挡住畸形属性把内存吃光</summary>
+        private const int MaxValidateOutputBytes = 64 * 1024;
+
+        private static bool TryParseProperties(ReadOnlySpan<byte> properties, out int lc, out int lp, out int pb)
+        {
+            lc = 0;
+            lp = 0;
+            pb = 0;
+
+            if (properties.Length < 5)
+            {
+                return false;
+            }
+
+            int packed = properties[0];
+            if (packed >= 9 * 5 * 5)
+            {
+                return false;
+            }
+
+            lc = packed % 9;
+            int remainder = packed / 9;
+            lp = remainder % 5;
+            pb = remainder / 5;
+
+            // 字面量概率表大小 = 0x300 << (lc + lp)：lc+lp 大于 8 时会要到几十 MB，
+            // 而真实归档从不超过 4（默认 0+3），超出即视为异常
+            return lc + lp <= 8;
+        }
+
+        /// <summary>
+        /// 解码主循环。<paramref name="validateOnly"/> 为真时只判断「有没有违反语法」：
+        /// 输入耗尽即提前返回成功，不继续用补零的位流硬解。
+        /// </summary>
+        private static bool RunCore(ReadOnlySpan<byte> input, byte[] output, int lc, int lp, int pb, bool validateOnly)
+        {
+            var state = new DecoderState(input, lc, lp, pb);
+            if (!state.Initialize())
+            {
+                return false;
+            }
+
+            int outputSize = output.Length;
             int position = 0;
 
             int pbMask = (1 << pb) - 1;
@@ -84,6 +137,12 @@ namespace ArchivePasswordTestTool.Proof
 
             while (position < outputSize)
             {
+                if (validateOnly && state.IsInputExhausted)
+                {
+                    // 数据没了但语法一直合法：不确定，按「通过」处理
+                    return true;
+                }
+
                 int posState = position & pbMask;
 
                 if (state.DecodeBit(state.IsMatch, (state.State << NumPosBitsMax) + posState) == 0)
@@ -97,7 +156,7 @@ namespace ArchivePasswordTestTool.Proof
                     {
                         if (state.Rep0 >= position)
                         {
-                            return null;
+                            return false;
                         }
 
                         prevByte = output[position - state.Rep0 - 1];
@@ -138,7 +197,7 @@ namespace ArchivePasswordTestTool.Proof
                     // 重复上一个距离
                     if (position == 0)
                     {
-                        return null;
+                        return false;
                     }
 
                     if (state.DecodeBit(state.IsRepG0, state.State) == 0)
@@ -148,7 +207,7 @@ namespace ArchivePasswordTestTool.Proof
                             // 短重复：只复制 1 字节
                             if (state.Rep0 >= position)
                             {
-                                return null;
+                                return false;
                             }
 
                             output[position] = output[position - state.Rep0 - 1];
@@ -202,12 +261,11 @@ namespace ArchivePasswordTestTool.Proof
                     }
 
                     int posSlot = state.DecodeTree(state.PosSlot, lenToPosState << NumPosSlotBits, NumPosSlotBits);
-                    if (posSlot < 0)
-                    {
-                        return null;
-                    }
 
-                    int distance;
+                    // 距离必须用 long 计算：posSlot 的 6 位能编码出 numDirectBits 达 30，
+                    // 用 int 计算时 (3 << 30) + ... 会溢出成负数，从而绕过下面「距离不小越过输出起点」的检查。
+                    // 真实归档不会出现这种 posSlot，但畸形/随机数据会——这是实测出来的越界来源
+                    long distance;
                     if (posSlot < StartPosModelIndex)
                     {
                         distance = posSlot;
@@ -215,47 +273,44 @@ namespace ArchivePasswordTestTool.Proof
                     else
                     {
                         int numDirectBits = (posSlot >> 1) - 1;
-                        distance = (2 | (posSlot & 1)) << numDirectBits;
+                        distance = (long)(2 | (posSlot & 1)) << numDirectBits;
 
                         if (posSlot < EndPosModelIndex)
                         {
                             int extra = state.DecodeReverseTree(
-                                state.PosDecoders, distance - posSlot, numDirectBits);
-                            if (extra < 0)
-                            {
-                                return null;
-                            }
-
+                                state.PosDecoders, (int)(distance - posSlot), numDirectBits);
                             distance += extra;
                         }
                         else
                         {
                             uint direct = (uint)state.DecodeDirectBits(numDirectBits - NumAlignBits);
-                            distance += (int)(direct << NumAlignBits);
+                            distance += (long)direct << NumAlignBits;
 
                             int align = state.DecodeReverseTree(state.PosAlign, 0, NumAlignBits);
-                            if (align < 0)
-                            {
-                                return null;
-                            }
-
                             distance += align;
                         }
                     }
 
-                    if (distance == -1)
+                    // 结束标记：LZMA 用 0xFFFFFFFF 表示流结束。7z 的头部不会用它
+                    // （长度已由 CodersUnPackSize 给出），因此视为非法而不是正常终止
+                    if (distance == uint.MaxValue)
                     {
-                        // 结束标记：7z 的头部不会用它（长度已由 CodersUnPackSize 给出）
-                        return null;
+                        return false;
                     }
 
-                    // 内部用「距离 - 1」存储，与 LZMA SDK 一致
-                    state.Rep0 = distance;
+                    // 内部用「距离 - 1」存储，与 LZMA SDK 一致；
+                    // 距离不得越过输出起点——这一条同时挡掉溢出与畸形数据
+                    if (distance >= position)
+                    {
+                        return false;
+                    }
+
+                    state.Rep0 = (int)distance;
                 }
 
                 if (state.Rep0 >= position)
                 {
-                    return null;
+                    return false;
                 }
 
                 int copyLength = Math.Min(length, outputSize - position);
@@ -268,7 +323,7 @@ namespace ArchivePasswordTestTool.Proof
                 position += copyLength;
             }
 
-            return output;
+            return true;
         }
 
         private sealed class DecoderState
@@ -296,6 +351,9 @@ namespace ArchivePasswordTestTool.Proof
             public int Rep1;
             public int Rep2;
             public int Rep3;
+
+            /// <summary>位流是否已耗尽（此后解码会退化为补零，结构校验应据此停止）</summary>
+            public bool IsInputExhausted => _inputPosition >= _input.Length;
 
             public DecoderState(ReadOnlySpan<byte> input, int lc, int lp, int pb)
             {

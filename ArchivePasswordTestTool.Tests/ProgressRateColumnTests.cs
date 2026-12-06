@@ -58,6 +58,58 @@ public sealed class ProgressRateColumnTests
         Assert.Contains(expectedNumber, RateColumn.FormatRate(speed), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 不足一秒时按已测条数显示：耗时只有几毫秒的有效信息，拿它做除数能算出四位数字，
+    /// 但那是把计时抖动当精度。能确定的只有「这一秒里至少测完了 N 条」。
+    /// 整份字典在一秒内跑完时，显示的就是字典条数——例如 200 条 → 200 个/秒。
+    /// </summary>
+    [Theory]
+    [InlineData(200, 36)]     // 整份字典
+    [InlineData(1, 35)]       // 单个候选
+    [InlineData(2100, 900)]   // 整份字典，接近一秒
+    public void SubSecondRunReportsTestedCount(long tested, int elapsedMilliseconds)
+    {
+        string expected = string.Format(Resources.ResultPwPerSec, tested.ToString("N0"));
+
+        Assert.Equal(expected, Ui.FormatSpeed(tested, TimeSpan.FromMilliseconds(elapsedMilliseconds)));
+    }
+
+    /// <summary>
+    /// 一秒以上按实测速率显示，小于 1 也如实带小数：
+    /// hashcat 启动 + 加载内核的固定开销让单个候选也要几秒，取整会变成「0 个/秒」。
+    /// </summary>
+    [Theory]
+    [InlineData(1, 4.14, "0.24")]
+    [InlineData(3, 20, "0.15")]
+    [InlineData(1, 60, "0.02")]
+    [InlineData(1, 600, "0.001667")]
+    public void SubUnitRateIsShownWithDecimals(long tested, double seconds, string expectedNumber)
+    {
+        string expected = string.Format(Resources.ResultPwPerSec, expectedNumber);
+
+        Assert.Equal(expected, Ui.FormatSpeed(tested, TimeSpan.FromSeconds(seconds)));
+    }
+
+    /// <summary>只有「没有候选」或「耗时为 0」才无从计算，此时不显示该行</summary>
+    [Fact]
+    public void ResultSpeedIsHiddenWithoutUsableInput()
+    {
+        Assert.Null(Ui.FormatSpeed(tested: 0, TimeSpan.FromSeconds(1)));
+        Assert.Null(Ui.FormatSpeed(tested: 10, TimeSpan.Zero));
+        Assert.Null(Ui.FormatSpeed(tested: -1, TimeSpan.FromSeconds(1)));
+    }
+
+    /// <summary>样本足够时仍按模板输出，与进度条用同一个单位</summary>
+    [Fact]
+    public void ResultSpeedIsShownWhenMeasurable()
+    {
+        string expected = string.Format(
+            Resources.ResultPwPerSec,
+            Math.Round(200000 / 24.0).ToString("N0"));
+
+        Assert.Equal(expected, Ui.FormatSpeed(tested: 200000, TimeSpan.FromSeconds(24)));
+    }
+
     /// <summary>把列的渲染结果落成纯文本（关闭颜色与 ANSI，避免断言里混入转义序列）</summary>
     private static string RenderRate(ProgressTask task)
     {

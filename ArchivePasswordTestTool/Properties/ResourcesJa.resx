@@ -403,6 +403,12 @@
   <data name="FastFilterActive" xml:space="preserve">
     <value>アーカイブ内ファイルの拡張子から内容を {0} と想定して高速フィルターを有効にしました：先頭ブロックのみ復号してシグネチャと照合し、一致した候補は 7-Zip で完全に確認します。</value>
   </data>
+  <data name="FastFilterActiveHeader" xml:space="preserve">
+    <value>高速フィルターは暗号化データ自身の構造（暗号化ヘッダーのチェックサム、圧縮ストリーム、またはパスワード検証値）を検証し、ファイル名には依存しません。一致した候補は引き続き 7-Zip で完全に確認します。</value>
+  </data>
+  <data name="FastFilterExhaustedReasonHeader" xml:space="preserve">
+    <value>高速フィルターが検証するのはファイル內容ではなく暗号化構造自身です。この判定は特殊なアーカイブでは誤る可能性があります（確率は極めて低いもののゼロではありません）。完全復号で確定できます。</value>
+  </data>
   <data name="FastFilterExhaustedTitle" xml:space="preserve">
     <value>高速フィルターが全パスワードを除外しました</value>
   </data>
@@ -434,9 +440,69 @@
     <value>パスワードが見つかりません（高速フィルター）</value>
   </data>
   <data name="ResultSignatureFilteredNote" xml:space="preserve">
-    <value>高速フィルターがシグネチャのみで全候補を除外し、完全な再確認は行っていません。そのためこの結論は確定ではありません。拡張子が実際の内容と異なる場合、正しいパスワードを見落としている可能性があります。-FallbackFullDecode で強制的に再確認できます。</value>
+    <value>高速フィルターが全候補を除外し、完全な再確認は行っていません。そのためこの結論は確定ではありません。判定基準（ファイル形式のシグネチャ、または暗号化ヘッダー自身のチェックサム）は特殊なアーカイブでは誤る可能性があり、その場合正しいパスワードを見落としているおそれがあります。-FallbackFullDecode で強制的に再確認できます。</value>
   </data>
   <data name="SlowFullDecodeWarning" xml:space="preserve">
     <value>この書庫は無圧縮（store）で暗号化され、ファイル名も暗号化されていません。そのため誤ったパスワードでは、ファイル CRC で判定できるまで毎回データ全体（1 回あたり {0}）を展開する必要があります。現在の辞書での推定所要時間は約 {1} です。これは形式固有の制限で、並列度を上げても改善しません（ボトルネックは鍵導出ではなくメモリ帯域です）。より小さい辞書の使用をご検討ください。</value>
+  </data>
+  <data name="HashcatDownloading" xml:space="preserve">
+    <value>hashcat {0} をダウンロードしています……初回のみで、以後は再利用されます。</value>
+  </data>
+  <data name="HashcatExtracting" xml:space="preserve">
+    <value>hashcat を展開しています……</value>
+  </data>
+  <data name="HashcatInstalled" xml:space="preserve">
+    <value>hashcat の準備ができました（{0} 個のファイルを展開）。</value>
+  </data>
+  <data name="HashcatExecutableMissing" xml:space="preserve">
+    <value>展開は完了しましたが hashcat.exe が見つかりません。セキュリティソフトに隔離された可能性があります。キャッシュディレクトリを除外設定に追加して再試行してください。</value>
+  </data>
+  <data name="HashcatIncompleteExtract" xml:space="preserve">
+    <value>展開が不完全です：{0} がありません。セキュリティソフトに削除された可能性があります。キャッシュディレクトリを除外設定に追加して再試行してください。</value>
+  </data>
+  <data name="HashcatReleaseUnavailable" xml:space="preserve">
+    <value>hashcat {0} のリリース情報を取得できませんでした：{1}</value>
+  </data>
+  <data name="HashcatReleaseRateLimited" xml:space="preserve">
+    <value>GitHub がリリース情報の取得を拒否しました。このネットワークの出口で匿名 API の上限（IP ごとに 1 時間 60 回）を使い切っています。環境変数 {0} に GitHub トークンを設定して再試行してください。上限が 1 時間 5000 回に上がります。詳細：{1}</value>
+  </data>
+  <data name="HashcatAssetMissing" xml:space="preserve">
+    <value>hashcat {1} のリリースにアセット {0} が含まれていません。</value>
+  </data>
+  <data name="HashcatModesUnsupported" xml:space="preserve">
+    <value>ダウンロードした hashcat {0} は、このツールが必要とするハッシュモード（{1}）に対応していないため、パスワード解析には使用できません。これは hashcat 側のバージョンの制限であり、このツールの問題ではありません。対応するバージョンが公開されてから再試行してください。</value>
+  </data>
+  <data name="HashcatProgressWithRate" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
+  <data name="HashcatOfferDetail" xml:space="preserve">
+    <value>GPU を検出しました：{0}。hashcat は鍵導出を GPU で行えます。初回のみ GitHub から hashcat をダウンロードします（約 {1}、展開後約 {2}）。</value>
+  </data>
+  <data name="HashcatOfferPrompt" xml:space="preserve">
+    <value>代わりに hashcat（GPU）で試しますか？</value>
+  </data>
+  <data name="HashcatExplicitUnavailable" xml:space="preserve">
+    <value>このアーカイブでは hashcat を使用できません：{0}</value>
+  </data>
+  <data name="HashcatPreparing" xml:space="preserve">
+    <value>hashcat を準備しています（初回は GitHub から約 {0} をダウンロードします。以降は再利用します）...</value>
+  </data>
+  <data name="HashcatInstallFailed" xml:space="preserve">
+    <value>hashcat の準備に失敗しました：{0}</value>
+  </data>
+  <data name="HashcatVerifying" xml:space="preserve">
+    <value>hashcat が一致を報告しました。7-Zip で検証しています...</value>
+  </data>
+  <data name="HashcatVerificationFailed" xml:space="preserve">
+    <value>hashcat は一致を報告しましたが、7-Zip で拒否されました。内蔵エンジンに戻ります。</value>
+  </data>
+  <data name="HashcatExhausted" xml:space="preserve">
+    <value>hashcat は候補 {0} 件をすべて試しましたが、一致しませんでした。</value>
+  </data>
+  <data name="HashcatFailedFallback" xml:space="preserve">
+    <value>hashcat を完了できませんでした（{0}）。内蔵エンジンに戻ります。</value>
+  </data>
+  <data name="HashcatNormalized" xml:space="preserve">
+    <value>hashcat の入力を正規化しました：{0}</value>
   </data>
 </root>

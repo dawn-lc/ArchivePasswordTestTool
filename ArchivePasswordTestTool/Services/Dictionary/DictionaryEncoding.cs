@@ -6,31 +6,28 @@ namespace ArchivePasswordTestTool
     /// <summary>
     /// 字典文件的编码探测。
     /// <para>
-    /// 早期实现把编码硬定为 UTF-8，于是 GBK 编码的密码本（中文 Windows 记事本
-    /// 另存为 ANSI 的默认结果）整份读成乱码，即使密码就在字典里也一律解不出——
-    /// 实测：同一个中文密码包，GBK 字典报"未找到"，UTF-8 字典（内容相同）找到密码。
+    /// 早期实现把编码硬定为 UTF-8，于是非 UTF-8 编码的密码本（Windows 记事本
+    /// 「另存为 ANSI」的默认结果）整份读成乱码，即使密码就在字典里也一律解不出——
+    /// 实测：同一个中文密码包，ANSI 字典报"未找到"，UTF-8 字典（内容相同）找到密码。
     /// </para>
     /// <para>
     /// 探测顺序（文件级，读一次即可）：
     /// <list type="number">
     /// <item>BOM（UTF-8 / UTF-16 LE / UTF-16 BE）—— 有标记就没有歧义</item>
     /// <item>严格 UTF-8 校验 —— 能完整解码即 UTF-8（现代编辑器默认）</item>
-    /// <item>GBK（936）—— 非 UTF-8 的老密码本绝大多数来自简中 Windows</item>
-    /// <item>系统 ANSI 代码页 —— 兜底（GBK 不可用时，如精简运行时）</item>
+    /// <item>系统 ANSI 代码页 —— 剩下的按运行机器的区域设置解读（即 Windows 记事本另存为 ANSI 的结果）</item>
     /// </list>
     /// </para>
     /// <para>
-    /// 注意 .NET Core 起 <see cref="Encoding.Default"/> 恒为 UTF-8（不是系统 ANSI），
-    /// 且 <c>Encoding.GetEncoding(936)</c> 需先 <see cref="Encoding.RegisterProvider"/>，
-    /// 否则抛 <see cref="NotSupportedException"/>。该包在 .NET 10 内置，无体积代价。
+    /// 末一步刻意不针对任何具体代码页：非 UTF-8 文本的来源就是「保存时用了当前系统的 ANSI 代码页」，
+    /// 因此直接问系统要这个代码页，而不是在代码里假定某种语言环境。
+    /// 注意 .NET Core 起 <see cref="Encoding.Default"/> 恒为 UTF-8（不是系统 ANSI）。
     /// </para>
     /// </summary>
     internal static class DictionaryEncoding
     {
         /// <summary>探测窗口：足够判定编码，又不必读完整份字典（密码本可能上百 MB）</summary>
         private const int ProbeBytes = 64 * 1024;
-
-        private const int GbkCodePage = 936;
 
         private static readonly Lock RegisterLock = new();
         private static bool providerRegistered;
@@ -82,7 +79,7 @@ namespace ArchivePasswordTestTool
                 return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             }
 
-            return GetGbkOrAnsi();
+            return GetSystemAnsiOrDefault();
         }
 
         /// <summary>
@@ -126,35 +123,32 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 非 UTF-8 文本的回退编码：优先 GBK（简中密码本的主流编码），
-        /// 该代码页不可用时退回系统 ANSI 代码页。
+        /// 非 UTF-8 文本的回退编码：直接取运行机器的 ANSI 代码页，
+        /// 与「系统默认「另存为 ANSI」时的编码」保持一致。
         /// </summary>
-        private static Encoding GetGbkOrAnsi()
+        private static Encoding GetSystemAnsiOrDefault()
         {
             EnsureCodePagesRegistered();
 
-            try
+            int codePage = CultureInfo.CurrentCulture.TextInfo.ANSICodePage;
+            if (codePage > 0)
             {
-                return Encoding.GetEncoding(GbkCodePage);
-            }
-            catch (Exception)
-            {
-                // 精简运行时/未注册 CodePages：退回系统 ANSI 代码页，再不行只能 UTF-8
+                try
+                {
+                    return Encoding.GetEncoding(codePage);
+                }
+                catch (Exception)
+                {
+                    // 精简运行时/未注册 CodePages：只能退回 UTF-8
+                }
             }
 
-            try
-            {
-                return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.ANSICodePage);
-            }
-            catch (Exception)
-            {
-                return Encoding.UTF8;
-            }
+            return Encoding.UTF8;
         }
 
         /// <summary>
         /// 注册 CodePages 提供程序（幂等）。.NET 10 已内置该包（NU1510 提示无需显式引用），
-        /// 但不注册就取不到 936/950 等代码页。
+        /// 但不注册就取不到 936/950 等非默认可页。
         /// </summary>
         internal static void EnsureCodePagesRegistered()
         {

@@ -38,7 +38,7 @@ namespace ArchivePasswordTestTool
         {
             DictionaryPath = dictionaryPath;
 
-            // 编码自适应：早年硬编 UTF-8，GBK 密码本会整份读成乱码、必然破解失败
+            // 编码自适应：早年硬编 UTF-8，非 UTF-8 密码本会整份读成乱码、必然破解失败
             Encoding = DictionaryEncoding.Detect(dictionaryPath);
 
             // 单趟顺序扫描：边读边去重（去重集合只为判定重复，不保序，读完即可回收）

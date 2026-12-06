@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -32,8 +33,160 @@ internal static class Rar4ArchiveWriter
     /// <summary>主头标志 <c>MHD_PASSWORD</c>：置位表示主头之后的全部头部都被加密（WinRAR 的 <c>-hp</c>）</summary>
     private const ushort MhdPassword = 0x0080;
 
+    /// <summary>
+    /// 结束头标志。WinRAR 实际写出的是 <c>0x4000</c>，而这个值决定了结束头的 <c>HEAD_CRC</c>——
+    /// hashcat 的 <c>-m 12500</c> 把「结束头解密后的 16 字节」写死为 <c>c4 3d 7b 00 40 07 00 …</c>，
+    /// 写 0 会让合成的样本永远对不上 hashcat 的期望值。
+    /// </summary>
+    private const ushort EndHeaderFlags = 0x4000;
+
     private const byte UnpackVersion = 29;
     private const byte MethodStored = 0x30;
+
+    /// <summary>RAR 的 <c>METHOD</c> 字节：<c>0x33</c> = Normal 压缩（对应 hashcat <c>-m 23800</c>）</summary>
+    private const byte MethodCompressed = 0x33;
+
+    /// <summary>
+    /// 生成一个「单文件 + 仅数据加密 + <c>METHOD = 0x33</c>」的 RAR4 <b>头部探针</b>，对应 hashcat <c>-m 23800</c>。
+    /// <para>
+    /// <b>它不是可解归档。</b>RAR 的 <c>0x31–0x35</c> 是私有压缩算法（UnRAR 只有解压器、没有压缩器），
+    /// 这里用 Deflate 填充数据区仅仅是为了让头部字段（<c>PACK_SIZE &lt; UNP_SIZE</c>、<c>METHOD = 0x33</c>）成立——
+    /// 7-Zip 尝试解压会报 <c>Data Error in encrypted file</c>，这一点已实测确认。
+    /// 因此本方法只能用来验证「导出器对压缩条目选对了 hashcat 模式且字段布局无误」，
+    /// 绝不能当成「23800 可解样本」使用。
+    /// </para>
+    /// </summary>
+    /// <param name="path">输出路径</param>
+    /// <param name="entryName">归档内文件名</param>
+    /// <param name="plaintext">名义上的原始内容（只用于算 CRC 与 <c>UNP_SIZE</c>）</param>
+    /// <param name="password">密码</param>
+    /// <param name="salt">8 字节盐</param>
+    public static void CreateCompressedProbeEncrypted(string path, string entryName, byte[] plaintext, string password, byte[] salt)
+    {
+        byte[] packed = Deflate(plaintext);
+        if (packed.Length >= plaintext.Length)
+        {
+            throw new InvalidOperationException("明文不可压缩：请换用可压缩的样本内容。");
+        }
+
+        byte[] cipher = Encrypt(packed, PasswordBytes(password), salt);
+        byte[] fileHeader = BuildFileHeader(entryName, plaintext, cipher, salt, MethodCompressed);
+
+        using var output = File.Create(path);
+        WriteArchive(output, fileHeader, cipher);
+    }
+
+    /// <summary>
+    /// 生成一个「单文件 + 不加密 + 存储模式」的 RAR4 存档，用于验证「未加密必须拒绝导出」。
+    /// </summary>
+    public static void CreateStored(string path, string entryName, byte[] plaintext)
+    {
+        byte[] fileHeader = BuildFileHeader(entryName, plaintext, plaintext, salt: [], MethodStored);
+
+        using var output = File.Create(path);
+        WriteArchive(output, fileHeader, plaintext);
+    }
+
+    /// <summary>
+    /// 向已有存档追加一个「仅数据加密 + 存储模式」的条目。
+    /// <para>
+    /// 追加时必须先抹掉末尾的结束头（<c>HEAD_TYPE = 0x7B</c>，固定 7 字节），
+    /// 否则新头会被读取方当成结束头之后的垃圾数据而忽略。
+    /// </para>
+    /// </summary>
+    public static void AppendStoredEncrypted(string path, string entryName, byte[] plaintext, string password, byte[] salt)
+    {
+        byte[] existing = File.ReadAllBytes(path);
+        const int EndHeaderSize = 7;
+        if (existing.Length <= EndHeaderSize || existing[^5] != EndHeadType)
+        {
+            throw new InvalidOperationException("目标存档没有以结束头结尾，无法追加。");
+        }
+
+        byte[] cipher = Encrypt(plaintext, PasswordBytes(password), salt);
+        byte[] fileHeader = BuildFileHeader(entryName, plaintext, cipher, salt, MethodStored);
+
+        using var output = File.Create(path);
+        output.Write(existing, 0, existing.Length - EndHeaderSize);
+        output.Write(fileHeader);
+        output.Write(cipher);
+        output.Write(BuildEndHeader());
+    }
+
+    /// <summary>写出「签名 + 主头 + 文件头 + 数据 + 结束头」</summary>
+    private static void WriteArchive(Stream output, byte[] fileHeader, byte[] data)
+    {
+        output.Write(Rar4Signature);
+
+        byte[] mainHeader = new byte[13];
+        mainHeader[2] = MainHeadType;
+        BinaryPrimitives.WriteUInt16LittleEndian(mainHeader.AsSpan(5), (ushort)mainHeader.Length);
+        WriteHeadCrc(mainHeader);
+        output.Write(mainHeader);
+
+        output.Write(fileHeader);
+        output.Write(data);
+        output.Write(BuildEndHeader());
+    }
+
+    private static byte[] BuildEndHeader()
+    {
+        byte[] endHeader = new byte[7];
+        endHeader[2] = EndHeadType;
+        BinaryPrimitives.WriteUInt16LittleEndian(endHeader.AsSpan(3), EndHeaderFlags);
+        BinaryPrimitives.WriteUInt16LittleEndian(endHeader.AsSpan(5), (ushort)endHeader.Length);
+        WriteHeadCrc(endHeader);
+        return endHeader;
+    }
+
+    /// <summary>
+    /// 构造一个文件头。加密条目带 <c>LHD_PASSWORD | LHD_SALT</c> 并在名字之后追加 8 字节盐；
+    /// 未加密条目两者都不带，头长度相应少 8 字节。
+    /// </summary>
+    private static byte[] BuildFileHeader(string entryName, byte[] plaintext, byte[] data, byte[] salt, byte method)
+    {
+        bool encrypted = salt.Length > 0;
+        if (encrypted && salt.Length != Rar4KeyDerivation.SaltSize)
+        {
+            throw new ArgumentException($"盐必须为 {Rar4KeyDerivation.SaltSize} 字节", nameof(salt));
+        }
+
+        byte[] name = Encoding.ASCII.GetBytes(entryName);
+        int fileHeaderSize = 32 + name.Length + salt.Length;
+        byte[] fileHeader = new byte[fileHeaderSize];
+
+        fileHeader[2] = FileHeadType;
+        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(3), encrypted ? (ushort)(LhdPassword | LhdSalt) : (ushort)0);
+        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(5), (ushort)fileHeaderSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(7), (uint)data.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(11), (uint)plaintext.Length);
+        fileHeader[15] = 2;                                                  // HOST_OS = Win32
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(16), Crc32.Compute(plaintext));
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(20), DosTimestamp(new DateTime(2024, 1, 2, 3, 4, 6)));
+        fileHeader[24] = UnpackVersion;
+        fileHeader[25] = method;
+        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(26), (ushort)name.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(28), 0x20); // FILE_ATTRIBUTE_ARCHIVE
+        name.CopyTo(fileHeader, 32);
+        salt.CopyTo(fileHeader, 32 + name.Length);
+        WriteHeadCrc(fileHeader);
+
+        return fileHeader;
+    }
+
+    private static byte[] PasswordBytes(string password) => Encoding.Unicode.GetBytes(password);
+
+    /// <summary>RAR 的 deflate 是裸流（无 zlib 头）：<see cref="DeflateStream"/> 正好也是裸流</summary>
+    private static byte[] Deflate(byte[] data)
+    {
+        using var buffer = new MemoryStream();
+        using (var deflate = new DeflateStream(buffer, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            deflate.Write(data);
+        }
+
+        return buffer.ToArray();
+    }
 
     /// <summary>
     /// 生成一个「单文件 + 仅数据加密 + 存储模式」的 RAR4 存档。
@@ -45,68 +198,11 @@ internal static class Rar4ArchiveWriter
     /// <param name="salt">8 字节盐（测试传固定值以保证可重复）</param>
     public static void CreateStoredEncrypted(string path, string entryName, byte[] plaintext, string password, byte[] salt)
     {
-        if (salt.Length != Rar4KeyDerivation.SaltSize)
-        {
-            throw new ArgumentException($"盐必须为 {Rar4KeyDerivation.SaltSize} 字节", nameof(salt));
-        }
-
-        byte[] passwordBytes = Encoding.Unicode.GetBytes(password);
-        byte[] key = new byte[16];
-        byte[] iv = new byte[16];
-        Rar4KeyDerivation.DeriveKey(passwordBytes, salt, key, iv);
-
-        // CBC 无填充：明文补零到 16 的倍数（RAR4 存储模式就是这么做的）
-        int paddedLength = (plaintext.Length + 15) / 16 * 16;
-        byte[] padded = new byte[paddedLength];
-        plaintext.CopyTo(padded, 0);
-
-        byte[] cipher;
-        using (Aes aes = Aes.Create())
-        {
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.None;
-            aes.Key = key;
-            aes.IV = iv;
-            using ICryptoTransform encryptor = aes.CreateEncryptor();
-            cipher = encryptor.TransformFinalBlock(padded, 0, padded.Length);
-        }
-
-        byte[] name = Encoding.ASCII.GetBytes(entryName);
-        int fileHeaderSize = 32 + name.Length + salt.Length;
-        byte[] fileHeader = new byte[fileHeaderSize];
-
-        fileHeader[2] = FileHeadType;
-        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(3), LhdPassword | LhdSalt);
-        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(5), (ushort)fileHeaderSize);
-        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(7), (uint)cipher.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(11), (uint)plaintext.Length);
-        fileHeader[15] = 2;                                                  // HOST_OS = Win32
-        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(16), Crc32.Compute(plaintext));
-        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(20), DosTimestamp(new DateTime(2024, 1, 2, 3, 4, 6)));
-        fileHeader[24] = UnpackVersion;
-        fileHeader[25] = MethodStored;
-        BinaryPrimitives.WriteUInt16LittleEndian(fileHeader.AsSpan(26), (ushort)name.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(fileHeader.AsSpan(28), 0x20); // FILE_ATTRIBUTE_ARCHIVE
-        name.CopyTo(fileHeader, 32);
-        salt.CopyTo(fileHeader, 32 + name.Length);
-        WriteHeadCrc(fileHeader);
-
-        byte[] mainHeader = new byte[13];
-        mainHeader[2] = MainHeadType;
-        BinaryPrimitives.WriteUInt16LittleEndian(mainHeader.AsSpan(5), (ushort)mainHeader.Length);
-        WriteHeadCrc(mainHeader);
-
-        byte[] endHeader = new byte[7];
-        endHeader[2] = EndHeadType;
-        BinaryPrimitives.WriteUInt16LittleEndian(endHeader.AsSpan(5), (ushort)endHeader.Length);
-        WriteHeadCrc(endHeader);
+        byte[] cipher = Encrypt(plaintext, PasswordBytes(password), salt);
+        byte[] fileHeader = BuildFileHeader(entryName, plaintext, cipher, salt, MethodStored);
 
         using var output = File.Create(path);
-        output.Write(Rar4Signature);
-        output.Write(mainHeader);
-        output.Write(fileHeader);
-        output.Write(cipher);
-        output.Write(endHeader);
+        WriteArchive(output, fileHeader, cipher);
     }
 
     /// <summary>
@@ -161,10 +257,7 @@ internal static class Rar4ArchiveWriter
         BinaryPrimitives.WriteUInt16LittleEndian(mainHeader.AsSpan(5), (ushort)mainHeader.Length);
         WriteHeadCrc(mainHeader);
 
-        byte[] endHeader = new byte[7];
-        endHeader[2] = EndHeadType;
-        BinaryPrimitives.WriteUInt16LittleEndian(endHeader.AsSpan(5), (ushort)endHeader.Length);
-        WriteHeadCrc(endHeader);
+        byte[] endHeader = BuildEndHeader();
 
         using var output = File.Create(path);
         output.Write(Rar4Signature);

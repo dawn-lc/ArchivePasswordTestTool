@@ -30,6 +30,17 @@ namespace ArchivePasswordTestTool
         /// <summary>预期明文格式名（展示给用户，如 "MP4"）</summary>
         string ContentFormat { get; }
 
+        /// <summary>
+        /// 判据是否依赖「解密数据首块后比对文件格式签名」。
+        /// <para>
+        /// 决定界面提示文案：签名型判据靠扩展名推断预期格式，扩展名不可信时会误报，
+        /// 因此必须告诉用户「扩展名误导会导致漏掉正确答案」；
+        /// 而 <c>-hp</c> 那类头部自校验型的判据与文件名无关，靠的是头部自身的 CRC 与类型，
+        /// 提示文案完全不同。默认签名型（既有三个实现都是）。
+        /// </para>
+        /// </summary>
+        bool IsSignatureBased => true;
+
         /// <summary>用候选密码判定；不得抛异常（异常应视为 Unsupported）</summary>
         PasswordProbeResult Probe(string password);
     }

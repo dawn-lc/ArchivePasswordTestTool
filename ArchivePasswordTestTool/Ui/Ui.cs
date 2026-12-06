@@ -309,10 +309,6 @@ namespace ArchivePasswordTestTool
             long tested,
             bool signatureFiltered = false)
         {
-            string speed = elapsed.TotalSeconds > 0
-                ? string.Format(Resources.ResultPwPerSec, Math.Round(tested / elapsed.TotalSeconds).ToString("N0"))
-                : "-";
-
             var grid = new Grid();
             _ = grid.AddColumn();
             _ = grid.AddColumn();
@@ -327,7 +323,12 @@ namespace ArchivePasswordTestTool
 
             AddRow(grid, Resources.ResultTested, tested.ToString());
             AddRow(grid, Resources.ResultElapsed, elapsed.ToString());
-            AddRow(grid, Resources.ResultSpeed, speed);
+
+            // 只有根本没有可用数据时才省略这一行（见 FormatSpeed）
+            if (FormatSpeed(tested, elapsed) is { } speed)
+            {
+                AddRow(grid, Resources.ResultSpeed, speed);
+            }
 
             bool tentative = !found && signatureFiltered;
 
@@ -356,19 +357,64 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
+        /// 结果面板里的速度文本；只有「没有任何候选」或「耗时为 0」时返回 <see langword="null"/>（除法无意义）。
+        /// <para>
+        /// <b>不足一秒按字典条数显示</b>：整个运行不到 1 秒时，耗时本身只有几毫秒量级的有效信息，
+        /// 用它做除数能算出 5,000 这样的四位数字，却是把计时抖动当精度。
+        /// 此时唯一能确定的事实是「这一秒里至少测完了 N 条」，所以显示 N 个/秒——这是下界，不是估算值。
+        /// 整份字典在一秒内跑完时，它正好等于字典条数。
+        /// </para>
+        /// <para>
+        /// <b>一秒以上按实测速率显示</b>，小数位按量级自适应：≥ 1 取整（与进度条口径一致），
+        /// ≥ 0.01 保留两位，更小的值保留到能看出量级为止。
+        /// 小于 1 是正常数据——hashcat 要启动进程、加载 OpenCL 内核，测一个候选也要几秒
+        /// （实测 1 个候选 / 4.5 秒 ≈ 0.22 个/秒），取整成「0 个/秒」会看起来像卡住。
+        /// </para>
+        /// </summary>
+        internal static string? FormatSpeed(long tested, TimeSpan elapsed)
+        {
+            if (tested <= 0 || elapsed <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            string number;
+            if (elapsed < TimeSpan.FromSeconds(1))
+            {
+                number = tested.ToString("N0");
+            }
+            else
+            {
+                double rate = tested / elapsed.TotalSeconds;
+
+                number = rate switch
+                {
+                    >= 1 => Math.Round(rate).ToString("N0"),
+                    >= 0.01 => rate.ToString("0.##"),
+                    _ => rate.ToString("0.######"),
+                };
+            }
+
+            return string.Format(Resources.ResultPwPerSec, number);
+        }
+
+        /// <summary>
         /// 快速筛选否决全部候选后的决策面板（只在交互终端显示）。
         /// <para>
         /// 这里必须回答三个问题，否则用户无从决定：
         /// <list type="number">
         /// <item>结论是什么、不是什么——「否决全部」不等于「密码不在字典里」；</item>
-        /// <item>什么情况下会漏——扩展名与真实内容不符，用户可以据此判断自己的包是否会中招；</item>
+        /// <item>什么情况下会漏——签名型判据靠扩展名推断格式，扩展名撒谎就会漏；
+        /// 头部自校验型靠加密头自己的 CRC 与类型，失效率完全不同。用户可以据此判断自己的包是否会中招；</item>
         /// <item>两个选项各自的代价——复核要多久，跳过会得到什么。</item>
         /// </list>
         /// 早先只有一句「已按文件签名排除全部 N 个密码，是否复核？预计 X」：
         /// 用户既不知道「按签名排除」意味着什么，也不知道不做的后果，等于把决定压给了一个无法判断的问题。
         /// </para>
         /// </summary>
-        public static void WriteFastFilterExhausted(TimeSpan estimate)
+        /// <param name="estimate">完整复核的预估耗时</param>
+        /// <param name="signatureBased">判据是否依赖文件名签名（决定「可能漏」的理由文案）</param>
+        public static void WriteFastFilterExhausted(TimeSpan estimate, bool signatureBased)
         {
             var options = new Grid();
             _ = options.AddColumn();
@@ -380,10 +426,14 @@ namespace ArchivePasswordTestTool
                 $"[grey]{Escape(Resources.FastFilterExhaustedSkip)}[/]",
                 $"[grey]{Escape(Resources.FastFilterExhaustedSkipCost)}[/]");
 
+            string reason = signatureBased
+                ? Resources.FastFilterExhaustedReason
+                : Resources.FastFilterExhaustedReasonHeader;
+
             var content = new Rows(
                 new Markup($"[white]{Escape(Resources.FastFilterExhaustedLead)}[/]"),
                 new Markup(string.Empty),
-                new Markup($"[grey]{Escape(Resources.FastFilterExhaustedReason)}[/]"),
+                new Markup($"[grey]{Escape(reason)}[/]"),
                 new Markup(string.Empty),
                 options);
 
@@ -452,6 +502,24 @@ namespace ArchivePasswordTestTool
                 Resources.SlowFullDecodeWarning,
                 CostEstimate.FormatBytes(info.FailurePathBytes),
                 CostEstimate.FormatDuration(estimate)));
+            AnsiConsole.WriteLine();
+        }
+
+        /// <summary>
+        /// 提供 hashcat 选项前的说明：给出「检测到哪块显卡」「下载与占用多少」。
+        /// <para>
+        /// 不给耗时——本方案的耗时依赖假设吞吐，hashcat 的耗时取决于具体显卡型号，两者我们都无从预知。
+        /// 编一个数字比不给更糟：用户会拿它当承诺。给出已知的事实，让用户自己决定。
+        /// </para>
+        /// </summary>
+        public static void WriteHashcatOffer(string gpuName)
+        {
+            AnsiConsole.WriteLine();
+            WriteWarning(string.Format(
+                Resources.HashcatOfferDetail,
+                gpuName,
+                Hashcat.HashcatAdvisor.ApproximateDownloadSize,
+                Hashcat.HashcatAdvisor.ApproximateInstallSize));
             AnsiConsole.WriteLine();
         }
 

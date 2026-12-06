@@ -20,7 +20,7 @@ namespace ArchivePasswordTestTool
     {
         /// <summary>
         /// 在线服务默认地址。部署实际服务后在此一处修改；
-        /// 当前占位地址指向本机保留端口（连接立即失败），保证离线时快速回退到本地字典。
+        /// 当前占位地址指向回环保留端口（连接立即失败），保证离线时快速回退到本地字典。
         /// </summary>
         public const string DefaultServiceUrl = "http://127.0.0.1:1";
 

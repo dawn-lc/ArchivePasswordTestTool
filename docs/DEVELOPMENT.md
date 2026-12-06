@@ -11,12 +11,22 @@ ArchivePasswordTestTool/
 ├─ Interop/          7-Zip 原生互操作：COM 契约与回调、库加载、归档生命周期包装（ArchiveContext）、
 │  │                 归档属性采集（ArchiveInspector）、格式 GUID
 │  └─ Native/        其余原生调用：Windows 控制台 API、CPU 拓扑、两套 bcrypt 密钥派生
-├─ Formats/          纯托管的格式知识：文件头识别、明文魔数表、7z 头解析、归档范围（起止）探测
+├─ Formats/          纯托管的格式知识：文件头识别、明文魔数表、7z/RAR5 头解析、归档范围（起止）探测
 ├─ FastFilter/       快速判错子系统：探针接口与实现、密码流、调度器与候选分发
-├─ Services/         业务核心：Runner（主流程）、Planner（执行规划）、MultiProcess（多进程引擎）、
-│                    SevenZip（环境定位）、Sync（在线共享交互）、PasswordDictionary、
-│                    DictionaryEncoding（字典编码探测）、ResultsWriter、ArchiveSeparator、
-│                    HttpTransport、Upgrade、OnlineService、EmbeddedSevenZip（内嵌 7z.dll 提取）
+├─ Hashcat/          hashcat 后端，按流水线顺序分层：
+│  ├─ HashcatMode.cs / HashcatExport.cs   模式编号与导出结果模型
+│  ├─ Export/        归档 → hash 串（HashcatExporter 分派：7z / RAR4 / RAR5 / ZIP）
+│  ├─ Prepare/       hash 文件 + 规范化字典（编码 / 去重 / 行尾）
+│  ├─ Install/       获取与解压（GitHub Release 下载、内嵌 7z.dll 解压）
+│  └─ Run/           调用 hashcat 并读回结果（--status-json 进度、退出码分类）
+├─ Proof/            在线共享的内存硬工作量证明与 RAR5/7z 材料读取（含逻辑分卷流）
+├─ Services/         业务核心，按职责分层：
+│  ├─ Runner.cs / Planner.cs / MultiProcess.cs / CostEstimate.cs / ParallelismLimit.cs   测密主流程与并行
+│  ├─ Archive/       归档信息、分离、7-Zip 环境定位、内嵌 dll 提取
+│  ├─ Dictionary/    密码字典与编码探测
+│  ├─ Update/        检查更新、下载与校验、GitHub 访问（Release 查询 / 凭证 / HTTP 传输）
+│  ├─ Online/        在线字典与密码共享
+│  └─ ResultsWriter.cs
 ├─ Ui/               界面输出与交互引导（Spectre.Console）
 └─ Properties/       多语言资源（resx，en/zh-CN/ja/fr/ru）
 
@@ -25,10 +35,9 @@ ArchivePasswordTestTool.Tests/   xUnit 测试（样本自动生成）
 build/                          构建期工具：BuildTasks.cs（csproj 里两个 UsingTask 的源码）
 ```
 
-> **目录划分判据**：全项目共用一个扁平命名空间 `ArchivePasswordTestTool`，目录不产生编译期约束，
-> 因此按「这个文件能不能回答『我调用了哪个外部符号』」来分：
-> `Interop/` 下每个文件都直接碰 COM 或原生 API；`Formats/` 与 `FastFilter/` 完全由托管代码构成，
-> 只依赖 BCL；`Services/` 是纯业务编排。新增文件时按此归类，别再往 `Interop/` 丢纯托管逻辑。
+> **目录划分判据**：绝大多数文件共用一个扁平命名空间 `ArchivePasswordTestTool`，目录不产生编译期约束（只有 `Hashcat/` 与 `Proof/` 两个子命名空间）。因此按「这个文件能不能回答『我调用了哪个外部符号』」来分：`Interop/` 下每个文件都直接碰 COM 或原生 API；`Formats/`、`FastFilter/`、`Proof/` 完全由托管代码构成，只依赖 BCL；`Services/` 与 `Hashcat/` 是业务编排。新增文件时按此归类，别再往 `Interop/` 丢纯托管逻辑。
+>
+> **子目录只在文件数多到一眼看不清时才加**：`Services/` 与 `Hashcat/` 内各按职责/流水线分了一层；再往下拆就变成「找个文件要点三次目录」，反而更难。新增文件优先放进已有子目录，确实不属于任何一组时才新建。
 
 ## 信息面板只放「能改变决策」的字段
 
@@ -97,7 +106,7 @@ batchSize = clamp(ceil(count / (workers × 4)), 8, 64)
 工作进程启动到 `READY` 的开销：Debug apphost 66–87ms，单文件发布版 144–152ms
 （bundle 需解压），这也是小字典并行收益的下限。
 
-### 实测吞吐（i7-12700F，字典全错误密码）
+### 实测吞吐（字典全错误密码）
 
 | 字典 | 20 进程 | 10 进程 | 5 进程 | 1 进程  |
 | ---- | ------- | ------- | ------ | ------- |
@@ -110,7 +119,7 @@ batchSize = clamp(ceil(count / (workers × 4)), 8, 64)
 `Planner.Plan` 的进程内并行度取 `CpuTopology.PhysicalCoreCount`，不是 `ProcessorCount - 1`。
 
 全量解密（RAR / Zip / 小字典 7z）是内存带宽与 AES 吞吐密集型，把 SMT 逻辑核算成物理核会超订。
-同一 1.2GB RAR5 样本、同一台 8 核 16 线程机器实测（200 密码，字典全错）：
+同一 1.2GB RAR5 样本、同一台测试机实测（200 密码，字典全错）：
 
 | 并行度                   | 吞吐         | 说明                    |
 | ------------------------ | ------------ | ----------------------- |
@@ -124,7 +133,7 @@ batchSize = clamp(ceil(count / (workers × 4)), 8, 64)
 ### 还必须叠加进程亲和性掩码
 
 `GetLogicalProcessorInformationEx` 和 `Environment.ProcessorCount` **都不看进程亲和性**。
-实测（8C16T，把进程限制到 `0x3` = 2 个逻辑核）：
+实测（把进程限制到 `0x3` = 2 个逻辑核）：
 
 | 口径                                                      | 默认 | 亲和性=0x3     |
 | --------------------------------------------------------- | ---- | -------------- |
@@ -142,7 +151,7 @@ Job object 的 `JOB_OBJECT_LIMIT_AFFINITY`（Windows 容器限制 CPU 也走这�
 ### 为什么不用 WMI / 注册表取物理核
 
 `GetLogicalProcessorInformationEx(RelationProcessorCore)` 就是微软文档给出的「数物理核」标准做法，
-其余路径在耗时或可用性上都不成立（本机 8C16T 实测）：
+其余路径在耗时或可用性上都不成立（测试机实测）：
 
 | 方式                                                                       | 是否给物理核 | 实测耗时                        | Native AOT                              | 备注                                      |
 | -------------------------------------------------------------------------- | ------------ | ------------------------------- | --------------------------------------- | ----------------------------------------- |
@@ -150,7 +159,7 @@ Job object 的 `JOB_OBJECT_LIMIT_AFFINITY`（Windows 容器限制 CPU 也走这�
 | `GetSystemInfo` / `GetNativeSystemInfo`                                    | ❌ 逻辑核    | ~0.001 ms                       | ✅                                      | `dwNumberOfProcessors` 只覆盖当前处理器组 |
 | `GetActiveProcessorCount(ALL)`                                             | ❌ 逻辑核    | ~0.001 ms                       | ✅                                      | 跨组总数，仍不区分 SMT                    |
 | WMI `Win32_Processor.NumberOfCores`                                        | ✅           | **首次 116.3 ms / 后续 4.5 ms** | ❌ **抛 `TypeInitializationException`** | 要拉起 WMI 服务与提供程序                 |
-| 注册表 `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\NumberOfCores` | 不一定       | 0.34 ms                         | ✅                                      | 本机该值**不存在**，不可靠                |
+| 注册表 `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0\NumberOfCores` | 不一定       | 0.34 ms                         | ✅                                      | 该值常常**不存在**，不可靠                |
 | `__cpuid`（leaf 0x1F + 0x4 / AMD 0x80000008）                              | ✅           | ns 级                           | ✅                                      | 需自己处理厂商差异与 SMT 位数，易错       |
 
 WMI 那行是决定性的：本项目对外只发 Native AOT 单文件，`System.Management` 依赖内置 COM，
@@ -203,7 +212,7 @@ RAR5（WinRAR 5.21+）在压缩记录里带 `PswCheck`，密码错时 7-Zip 在 
 
 ### 实测
 
-同一台机器（Ryzen 7 7840HS，8C16T，硬件 SHA1）：
+同一台测试机（硬件 SHA1）：
 
 | 方案                         | 吞吐         | 250 万字典   |
 | ---------------------------- | ------------ | ------------ |
@@ -228,6 +237,47 @@ RAR5（WinRAR 5.21+）在压缩记录里带 `PswCheck`，密码错时 7-Zip 在 
 测试用 `Rar4ArchiveWriter` 合成已知密码的 RAR4 存档：它用生产代码的 KDF 加密，
 再由 7-Zip 解密校验——若 KDF 与真实 RAR3 有偏差，7-Zip 就解不开，测试立即失败。
 
+## RAR4 头部加密（`-hp`）快速判错
+
+上一节的前提是「文件名没加密 + 数据未压缩」，仅覆盖 `-p` 且 store 的包。`-hp`（头部与数据都加密）
+是另一个极端：7-Zip 打开后 `FileCount == 0`，一个条目都看不到，于是每个候选密码都要派生密钥、
+解密全部头部、再解压整个数据才能靠文件尾 CRC 判错。1.2 GB 单文件下每候选以秒计，比 store 情形更糟。
+
+但头部自带判据。`-hp` 时主头之后每个头的布局是 `8 字节盐 + CBC(补零到 align16(HeadSize))`，
+**CBC 在每个头重启**，解密出来的头必须自洽：
+
+- `HEAD_CRC`（前 2 字节）等于 `CRC32(HEAD_TYPE .. 头尾)` 的低 16 位；
+- `HEAD_TYPE` 取 `0x74`（文件头）/ `0x7A`（子块）/ `0x7B`（结束头）之一 —— 主头 `0x73` 永不加密，否则读不到 `MHD_PASSWORD`；
+- `HEAD_SIZE` 落在 `[7, 65535]` 且不超过归档里实际可读的密文量。
+
+三条同时成立的误判概率约 2⁻³¹（16 位 CRC + 8 位类型 + 长度位的组合），250 万候选的期望误报不足 0.01 次。
+每候选的代价仍然是一次 KDF（约 10.9 ms），但**不再触碰数据区**——对 1 GB 的包来说这是数量级的差异。
+
+### 实现要点
+
+1. **只缓存第一个加密头**，且有上限：`HEAD_SIZE` 是 16 位字段，补零后最长 65536 字节，所以缓存 64 KB 就覆盖它的**全部合法取值**。这一点不能省：错误密码解出的 `HEAD_SIZE` 是随机 16 位值，若缓存只给「常见的几千字节」，又不小心把「超出缓存」当成 `Unsupported` 退回完整测密，那么 94% 以上的错误密码都会走完整解密，快筛等于没开。缓存覆盖全域后，「超出缓存」只可能是密码错，判 `NoMatch` 才是正确的。
+2. **先判 `HEAD_TYPE` 再算 CRC**：类型只有 3/256 的命中率，99% 的错误密码解完第一块就能退出，不必解完整个头、也不必算 CRC。
+3. **分卷要放弃**：`-hp` 分卷时首个加密头可能跨卷，单文件读取会拿到错误字节。分卷直接返回 null 退回完整测密。
+
+### 踩过的坑：确认阶段不能复用「无密码上下文」
+
+快筛命中后要交给 7-Zip 权威确认。其余三种格式（7z / RAR4 store / ZipCrypto）复用同一个
+`ArchiveContext`（打开归档要扫中央目录，不复用会很慢），但 **`-hp` 的包在 `Open` 阶段就校验密码**：
+`ArchiveContext.TestPassword` 的 header 加密分支只回读 `_openResult`。复用的上下文是「无密码打开」的，
+`_openResult` 必然非 0，于是**每个候选都判错，正确密码也不例外**——表现为「快筛提示已启用，但永远找不到密码」。
+修法是这类包每个候选带密码重开一次（`VerifyPasswordWithSevenZip`），与完整测密路径一致。
+
+### 验证方式
+
+WinRAR 7 已移除 `-ma4`，拿不到官方 `-hp` 样本，因此样本由 `Rar4ArchiveWriter.CreateHeaderEncrypted`
+按 UnRAR 的 `ReadHeader15` / `FullHeaderSize` 布局合成。独立性靠外部验证：
+同一份合成归档交给 7-Zip 26.00 与 WinRAR 7.21 都能用同一密码解开，错误密码则在**头部阶段**被拒
+（7-Zip：`Cannot open encrypted archive`；WinRAR：`Checksum error in the encrypted file`）。
+
+`Rar4HeaderProbeTests` 在此之上断言：正确密码命中、连续 200 个错误密码零命中、
+超长密码返回 `Unsupported`、非头加密归档不属于这一档；端到端则要求「快筛启用」与
+「`APTT_NO_FAST_FILTER=1` 完整测密」两条路径都找到同一个密码。
+
 ## 合成 RAR 归档：不再依赖 WinRAR
 
 ### 为什么不能用 WinRAR
@@ -244,7 +294,7 @@ EULA §7 允许自由分发**用 WinRAR 创建的**压缩包，所以「把样�
 
 ### 与真实 WinRAR 样本的标定结果
 
-下面几条都是拿本机 WinRAR 7.21 生成的样本逐字节对照出来的，文档本身读不出来：
+下面几条都是拿 WinRAR 7.21 生成的样本逐字节对照出来的，文档本身读不出来：
 
 | 项目 | 结论 |
 | ---- | ---- |
@@ -290,12 +340,12 @@ EULA §7 允许自由分发**用 WinRAR 创建的**压缩包，所以「把样�
 
 「7-Zip 能打开」只能证明没写坏，不能证明写对了：字段位置偏一点，只要不致命，7-Zip 往往会容忍。所以**修改写入器时要拿参考实现做结构对照**——`Rar5ReferenceCompareTests` 就是这件事的可执行版本：
 
-1. 让本机 `Rar.exe` 用同样参数（`-ma5 -m0 -p`）生成一份参考归档，再让 `Rar5ArchiveWriter` 生成一份；
+1. 让 `Rar.exe` 用同样参数（`-ma5 -m0 -p`）生成一份参考归档，再让 `Rar5ArchiveWriter` 生成一份；
 2. 用**同一个** `Rar5HeaderReader` 解析两边，要求 Header CRC32 全部自洽（覆盖范围错一个字节，就算不出同样的 CRC）；
 3. 逐项比对语义字段：头部类型序列、`ArchiveFlags`、`FileFlags`、`UnpackedSize`、`Attributes`、`CompressionInfo`、`HostOS`、文件名、`DataCrc`、加密记录版本与 salt/IV 长度；
 4. 末尾打印一张对照表，将来复核不用重新造样本。
 
-门控：只在本机存在 WinRAR 时真正执行（`C:\Program Files\WinRAR\Rar.exe`、x86 目录或环境变量 `APTT_WINRAR`），CI 上自动空跑并打印原因。它是**开发期**手段，不是 CI 门禁；CI 门禁是不依赖专有软件的 `Rar5ArchiveWriterTests`。
+门控：只在存在 WinRAR 时真正执行（`C:\Program Files\WinRAR\Rar.exe`、x86 目录或环境变量 `APTT_WINRAR`），CI 上自动空跑并打印原因。它是**开发期**手段，不是 CI 门禁；CI 门禁是不依赖专有软件的 `Rar5ArchiveWriterTests`。
 
 这条对照做过负例验证：把 `Attributes` 从 `0x20` 改成 `0x21`，测试立刻报 `Expected: 32 / Actual: 33`。
 
@@ -310,7 +360,7 @@ EULA §7 允许自由分发**用 WinRAR 创建的**压缩包，所以「把样�
 
 历史事实：四种形态（单卷 / 分卷 / 头部加密分卷 / SFX）都曾被 `Rar.exe t` 判为 `All OK`（RAR 7.21 x64）。
 
-## ZipCrypto 快速判错
+## ZIP 快速判错：ZipCrypto 与 WinZip AES
 
 ### 问题：1 字节校验带来 1/256 假阳性
 
@@ -325,30 +375,84 @@ EULA §7 允许自由分发**用 WinRAR 创建的**压缩包，所以「把样�
 | WinZip AES-256 | 2 字节     | 3754 /秒     |
 | **ZipCrypto**  | **1 字节** | **1215 /秒** |
 
-### 方案：加密头 + 首块双校验
+### 方案：加密头 + 附加判据
 
-ZipCrypto 是流密码（逐字节异或），Store 模式下加密头之后就是明文。因此：
+ZipCrypto 是流密码（逐字节异或），所以加密头之后可以接着解。附加判据按条目的压缩方法分两档，
+两档的共同前提都是「正确密码解出的数据必须在结构上自洽」：
 
-1. 用候选密码初始化密钥流（`ZipCryptoCipher`），解 12 字节加密头
-2. 校验最后一字节 → 1/256 通过
-3. 继续解 16 字节数据首块，比对文件格式签名 → 误判率降到约 2⁻³²
-4. 命中的候选交给 7-Zip 完整解包确认
+| 档位 | 附加判据 | 强度 | 是否依赖文件名 |
+| --- | --- | --- | --- |
+| **store** | 解 16 字节明文字块，比对文件格式签名 | ≈ 2⁻³² | 是 |
+| **deflate** | 解 1 KiB 密文，作为 deflate 流解码，能解出字节即合法 | ≈ 2⁻⁶（实测） | 否 |
 
-实测 20000 条全错误密码：**1215 → 45892 个/秒**（wall clock，含进程启动；测密本身约 40 万/秒）。
+启用条件：zip、加密、非 AES（method ≠ 99）、条目加密头之后至少 1 字节数据、
+store 档还要求扩展名在签名表内；deflate 档不要求（这正是它存在的意义）。
 
-启用条件：zip、加密、非 AES（method ≠ 99）、某条目 method == 0（Store）、
-该条目未使用 data descriptor、扩展名在签名表内。
+### deflate 档：为什么值 6 位也值得做
 
-### 必须守住的实现细节
+这是本轮新增的能力：**以前无魔数条目的 ZIP 只能每个候选完整解压**。
+用真实随机字节实测（`ZipCryptoInflateGateTests`，5 万次 × 1012 字节）：
 
-1. **密码按 ASCII 字节直接使用**——实测与 7-Zip 一致（纯 ASCII 密码）。
-   但非 ASCII 密码的字节编码取决于 7-Zip 的转换（UTF-8 / 系统代码页），
-   本实现不做猜测：`Probe` 直接返回 `Unsupported`，由调用方退回完整测密。
+```
+accepted=672/50000  rate=1.344E-002  bits=6.22
+合计（叠加 1 字节校验）= 14.22 位
+250 万字典的期望假阳性 = 131 次
+```
+
+结论很具体：
+
+- **对本地快筛夠用**。131 次假阳性只是多跑 131 次 7-Zip 确认，而全量路径是 250 万次——仍是万倍级改善。
+- **对在线共享不够**。那里的门槛是 32 个受约束位（`docs/ONLINE-SHARE-PROOF.md` §6.2），
+  14 位达不到，所以不能拿它把「ZIP 纯文本」抬进 `verified`。这个结论已写进在线文档，不再靠估。
+
+### 实现细节
+
+1. **inflate 的输入粒度必须受限**。`DeflateStream` 在一次 `Read` 里会把底层流读到满足需求为止；
+   如果一次性把 1 KiB 交给它、而这段密文其实是**被截断的**正确流，它会在内部抛异常且不交出已解出的部分——
+   正确密码就被误判成错误。把单次交付量压到 64 字节（`BoundedReadStream`）后，
+   只要流能产出哪怕一个字节就先返回。反向断言在 `TruncatedValidDeflateIsStillAccepted`：
+   完整流、截断到 1012 字节的流、只给 8 字节的流都必须被接受。
+2. **密码按 ASCII 字节直接使用**——实测与 7-Zip 一致（纯 ASCII 密码）。
+   非 ASCII 密码的字节编码取决于写入方，`Probe` 直接返回 `Unsupported`，不由我们猜。
    猜错编码会**静默漏掉正确答案**，这是不可接受的失败模式。
-2. **data descriptor（bit 3）必须排除**：此时本地头里的压缩后大小为 0，
-   既无法可靠定位下一条目，也无法判断加密头是否完整。
-3. 校验值取 `CRC >> 24` 的前提是 bit 3 未设置——设置时应改用修改时间高字节，
-   本实现通过排除 bit 3 回避了这个分支。
+3. **data descriptor 条目的校验字节是修改时间高字节**，不是 CRC 高字节。
+   取错会让正确密码永远不命中——单测 `FastFilterHandlesDataDescriptorEntry` 钉住这一点。
+4. **`IPasswordProbe.IsSignatureBased` 驱动界面文案**：store 档靠扩展名推断内容格式，
+   扩展名撒谎会漏，必须告知用户；deflate 档与文件名无关，说「扩展名不符会漏」就是错的提示。
+
+### WinZip AES：2 字节校验值
+
+这个格式**有**密码校验值：`PBKDF2-HMAC-SHA1(密码, 盐, 1000)` 输出的末尾 2 字节，就存在条目头部。
+判据 16 位，与文件内容无关，所以纯文本条目一样能判。
+
+两处易错点：
+
+1. **PBKDF2 必须输出 `2×keyLen + 2` 字节**。前 `2×keyLen` 拆成 `encKey ‖ authKey`，
+   最后 2 字节才是校验值。只派生 `2×keyLen` 再「取尾部」是错的——PBKDF2 是块式的，
+   截断与超取得到的是不同数据（实测造成 100% 漏判）。
+2. **不能用签名否决**。校验值命中后即使解出的首块不像预期格式，也可能只是扩展名撒谎，
+   不能因此判错——全部交给 7-Zip 确认。16 位已能滤掉 99.998% 的错误密码。
+
+单候选成本是一次 PBKDF2-1000（约 20 μs），远低于 7zAES 的 2¹⁹ 轮（约 16 ms），
+所以这个格式的完整解密本来就不慢，快筛的收益是「不再解压」，对大条目明显、小条目有限。
+
+### ZIP 条目定位：改用中央目录
+
+本地头顺序扫描有两个天生缺口：
+
+- **data descriptor**（通用标志 bit 3）：本地头里 CRC 与大小都是 0，真值在数据区之后的
+  `PK\x07\x08` 记录里。顺序扫描跳不过数据区，只能停下。
+- **ZIP64**：本地头字段是 `0xFFFFFFFF` 占位，真值在 extra 的 `0x0001` 记录里。
+
+这两类并非边角料：浏览器下载、`System.IO.Compression.ZipArchive` 的流式用法、
+大量 Node.js 库都默认写 data descriptor。因此 `ZipEntryReader` 改为**优先读中央目录**
+（`ZipCentralDirectory`：从尾部搜 EOCD、必要时经 ZIP64 定位器找 ZIP64 EOCD），
+只有中央目录被裁掉时才退回顺序扫描。
+
+这一改动同时消除了一个在线共享盲点：此前「首个加密条目之前有 data descriptor 条目」
+直接返回 `null`（不提交、不查询），现在这些归档可以正常提交。
+注意中央目录给的 local header 偏移要加上归档起始偏移（SFX），
+而数据起点仍以**本地头实际读到的** name/extra 长度为准（被改写过的归档也能得到正确边界）。
 
 ## 慢速完整解码的预警
 
@@ -379,7 +483,7 @@ ZipCrypto 是流密码（逐字节异或），Store 模式下加密头之后就�
 `ItemPropId.Method`，全部为 `Copy`/`Store` 时才为 true），`FailurePathBytes` 记录
 实际会解码的数据量（有快速测试目标时取该文件大小，否则取全部加密数据之和）。
 
-`CostEstimate` 按 **2 GB/s 的乐观吞吐**估算总耗时（本机实测下限），
+`CostEstimate` 按 **2 GB/s 的乐观吞吐**估算总耗时（实测下限），
 超过 **1 小时**才提示。乐观取值是刻意的：宁可少提示，也不要把正常场景说成"要跑几小时"。
 
 实测验证：
@@ -446,7 +550,7 @@ ZipCrypto 是流密码（逐字节异或），Store 模式下加密头之后就�
 文件名，等于重写 7z 解码器，不做。实测单文件 `-mx=0` 的头都是明文；多文件 `-mx=0`
 的头会被 LZMA 编码，而多文件本来也不在支持范围内。
 
-### 实测（i7-12700F，12 物理核 / 20 逻辑核，200MB，页缓存预热）
+### 实测（200MB，页缓存预热）
 
 | 场景 | 字典 | 快速判错 | 完整解密 | 总时长加速比 | 单候选成本 |
 | ---- | ---- | -------- | -------- | ------------ | ---------- |
@@ -455,17 +559,81 @@ ZipCrypto 是流密码（逐字节异或），Store 模式下加密头之后就�
 | ZipCrypto Store | 5000 | 19 779 个/秒 | 1 077 个/秒 | **18.4×** | 0.001 ms vs 0.88 ms |
 
 关键点与 RAR4 相同：**单候选的收益（2.6–3.0×）远小于进程级收益（20–24×）**，
-差额来自并行扩展性——KDF 是纯 CPU、20 线程有效扩展（边际吞吐 560–570 个/秒），
+差额来自并行扩展性——KDF 是纯 CPU，线程数充足时有效扩展（边际吞吐 560–570 个/秒），
 而解码受内存带宽限制几乎不随线程数改善。
 
 按边际吞吐外推 1.2GB：完整解密降到约 3 个/秒，加速比约 **180×**（10 天 → 约 1.2 小时）。
 
 ### 为什么 KDF 是 13–17 ms 而不是更少
 
-CNG 的 SHA-256 走 SHA-NI 硬件指令，本机实测约 2 GB/s（比 SHA-1 的 0.8 GB/s 更快）。
+CNG 的 SHA-256 走 SHA-NI 硬件指令，实测约 2 GB/s（比 SHA-1 的 0.8 GB/s 更快）。
 但 2^19 轮 × 30 字节 = 15.7 MB，纯哈希约 7.5 ms；剩余开销来自每轮拼记录（盐/密码/计数器
 写入 15.7 MB 缓冲）。批大小实测无影响（256 次调用 vs 8 次调用仅差 1%），
 所以 `RecordsPerBatch` 不需要调。
+
+## 7z 压缩编码（LZMA1 / LZMA2 / BZip2）快速判错
+
+### 问题：默认设置下 7z 快筛根本不生效
+
+上一节那个 `SevenZipStoreProbe` 只处理 Copy（不压缩）编码，条件是编码链恰为 `[AES, Copy]`。
+而 7-Zip 的**默认设置就是 LZMA2**，所以对绝大多数加密 7z，快筛返回 `null`，每个候选都走完整解密。
+把条件放宽到「AES 在最前」之后，需要给压缩编码补一套判据。
+
+### 判据从哪来：压缩流自己的语法
+
+`[AES, LZMA2]` 这类归档的密文没有文件魔数可比对——解密出来的第一个字节要当作压缩流去解析。
+好消息是压缩流的语法约束远比「首字节等于 X」强，而且**与文件名无关**，纯文本条目同样有效。
+
+三条实现：
+
+1. **LZMA1**：`LzmaDecoder` 新增 `TryValidatePrefix(properties, input, maxOutputBytes)`，
+   只按 LZMA1 语法解出至多 N 字节，期间不出现结构性矛盾就算通过。
+   输入耗尽即提前返回 `true`——调用方只取几 KiB 密文，正确密码的流几乎必然被截断，
+   把截断当成非法会让正确密码被判错（最危险的失效方向）。
+2. **LZMA2**：先用 `Lzma2HeaderReader` 解析首块头（control 字节 → 块类型、解压/压缩尺寸、属性），
+   再把块内那段 LZMA1 交给上面同一个校验器。
+3. **BZip2**：首 10 字节是 `BZh<1-9>` + 块魔数 `0x314159265359`，约 75 位固定值，按常量比对。
+
+### 实测（随机字节，1012 字节输入，20 万次）
+
+```text
+LZMA1  输出上限 256  ：23/200000 = 1.15e-4  →  13.09 位
+LZMA1  输出上限 4096 ：0/200000              →  > 17.6 位
+LZMA2  首块头 + 块内 LZMA1（4096）：
+        误命中 0/200000     →  > 17.6 位
+        放行率 1599/200000  →  0.80%（拒绝 99.20%）
+deflate（对照）      ：1.34%                 →  6.22 位
+```
+
+这些比例是拿随机字节直接喂进去得到的，**已经包含「首字节必须为 `0x00`」那一条**，
+不要再额外加 8 位。
+
+**两个指标必须分开看**：误命中率（`Match`）是正确性指标，放行率（`Match + Unsupported`）是收益指标。
+LZMA2 那 0.80% 的放行全部来自「首个块就是未压缩块」（control `0x01`/`0x02`，2/256）——
+内容不可压缩时真实归档确实长这样，没有压缩语法可校验，只能退回完整测密。
+
+### 三个踩过的坑
+
+1. **只看块头的 LZMA2 判据完全不能用**：误命中 44.6%（约 1.17 位）。原因很具体——
+   「尺寸声明的数据超出输入」只能当截断处理，于是每个块都能「合法地」跳到输入末尾。
+   真正提供约束的是块内那段 LZMA1。
+2. **`LzmaDecoder` 原先只在合法数据上跑过，不能直接当校验器**。拿随机字节喂它立刻抛
+   `IndexOutOfRangeException`：匹配距离用 `int` 计算会溢出成负数（实测 `rep0 = -934140500`），
+   绕过了 `if (rep0 >= position)` 这道范围检查。改成 `long` 再比较、并显式处理「距离等于 `0xFFFFFFFF`
+   即结束标记」之后才安全。这条教训的普适版本是：**把一个只处理过合法输入的解析器改造成校验器，
+   必须先假设它对畸形输入毫无防御**。
+3. **流的首块不带属性（`resetMode 0/1`）可以确定判错**，不必保守退回。这种块依赖此前已建立的
+   字典与状态，在流起点不可能出现，7-Zip 的解码器同样直接报错。第一版把它和「未压缩块」一起
+   当作 `Unsupported`，白白放行了 13% 的随机数据。
+
+### 适用条件（任一不满足即退回完整测密）
+
+7z 格式、加密但未加密文件名、恰好 1 个文件、头部为明文、编码链恰为 `[AES, X]` 且
+X ∈ {LZMA1, LZMA2, BZip2}、单打包流、打包大小按 16 对齐。Copy 仍归 `SevenZipStoreProbe`，
+PPMd / Deflate64 / BCJ2 暂无判据。
+
+**PPMd 为什么不做**：没有可用的托管实现，需要从零写 PPMd 解码器；而按上面的实测口径，
+即使做出来也只到「本地够用」这一档，在线共享仍然过不了 32 位门槛（`docs/ONLINE-SHARE-PROOF.md` §6.5.1）。
 
 ## 夹带其它数据的压缩包：定位、边界与分离
 
@@ -818,7 +986,7 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 先用 1 条字典量出「启动 + 打开归档」的固定开销，再按差分得到单候选边际成本。
 探测器的单候选成本另用进程内微基准测——进程级差分对 ZipCrypto 的分辨率不够（微秒级）。
 
-本机实测（i7-12700F，12 物理核 / 20 逻辑核，200MB 单文件，页缓存预热）：
+实测（200MB 单文件，页缓存预热）：
 
 | 场景 | 字典 | 快速判错 | 完整解密 | 总时长加速比 | 单候选成本 |
 | ---- | ---- | -------- | -------- | ------------ | ---------- |
@@ -828,7 +996,7 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 三个必须一起看的结论：
 
 1. **200MB 上 RAR4 的单候选成本只低 1.4×**——每候选的 KDF 本身就是 16.6 ms，与 200MB 的解码成本同量级。
-   进程级 10.8× 的差距主要来自并行度：KDF 是纯 CPU，20 线程有效扩展（边际吞吐 570 个/秒）；
+   进程级 10.8× 的差距主要来自并行度：KDF 是纯 CPU，线程数充足时有效扩展（边际吞吐 570 个/秒）；
    而解码受内存带宽限制，12 线程与单线程几乎同速（41 vs 42 个/秒）。
    **因此单候选成本比与进程级加速比可能方向相反，不能混作一个"加速比"**——
    测量用例把两者分开输出，正是为了避免这种误读。
@@ -966,7 +1134,7 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 `sample` 与 `header` 都是 Base64，`pow` 是内存硬工作量证明（68 项以上的块 + Merkle 路径，往返约 270 KiB）。
 完整的字节级协议、验算依据与测试向量见 [在线共享防伪机制](ONLINE-SHARE-PROOF.md)。
 
-部署实际服务后修改 `OnlineService.DefaultServiceUrl`。默认值仍是占位地址（本机保留端口）：
+部署实际服务后修改 `OnlineService.DefaultServiceUrl`。默认值仍是占位地址（回环保留端口）：
 **未修改时整个在线功能静默跳过**（不读材料、不发请求、不输出提示），保证离线环境不会因超时拖慢启动，
 也不会给默认配置的用户多出一条他们无从处置的提示。
 
@@ -995,7 +1163,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 
 为什么要分开（这是被实测逼出来的，不是洁癖）：
 
-- 同一段代码在本机独占跑 5.1 s，在全量测试并行跑时实测过 **24.6 s（4.8× 退化）**。任何固定阈值都会在这两者之间反复抖动；放宽到不抖的阈值（如 60 s）又拦不住它本要拦的「参数翻倍」。
+- 同一段代码在独占跑 5.1 s，在全量测试并行跑时实测过 **24.6 s（4.8× 退化）**。任何固定阈值都会在这两者之间反复抖动；放宽到不抖的阈值（如 60 s）又拦不住它本要拦的「参数翻倍」。
 - 而它想拦的回归其实已经有精确守卫：`ProductionParametersMatchDocumentedValues` 把块数 `2^22`、lane `4`、抽查 `64`、证明 `275217` 字节全部锁死，参数被改大不可能悄悄通过。
 - CI 是 4 vCPU / 16 GB 的共享机器，`MemoryScaling` 还要跑 8 GiB —— 留在默认集里除了增加 OOM 与超时风险，得不到额外信号。
 
@@ -1026,7 +1194,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `SourceEncodingTests`                                        | 全仓源码文件为 UTF-8 无 BOM                                                                          |
 | `ConsoleInitializationTests`                                 | 控制台初始化早于其它启动动作；备用缓冲区进入后重新修正字体；退出还原字体与代码页；字体写入有读回校验 |
 | `MultiProcessBatchSizeTests`                                 | 每个工作进程至少分到一批活                                                                           |
-| `DictionaryEncodingTests`                                    | 字典编码探测（GBK/UTF-8/BOM/截断尾字符）与真实密码可读性                                             |
+| `DictionaryEncodingTests`                                    | 字典编码探测（非 UTF-8/UTF-8/BOM/截断尾字符）与真实密码可读性                                             |
 | `ResultsWriterTests`                                         | 结果文件密码行三态；保存询问按"已探测"而非"已加密"守卫                                               |
 | `EmbeddedSevenZipTests`                                      | 内嵌 `7z.dll` / 许可证存在性、提取落地尺寸、缓存复用、并发提取不互相踩踏                             |
 | `EndToEndTests.EmbeddedSevenZipWorksWhenNoInstalledSevenZip` | 强制走内嵌 dll 时真的能解包破密（语言无关判据：exit 0 + ASCII 密码命中）                             |
@@ -1034,22 +1202,71 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `Rar5ReferenceCompareTests`                                  | 与本地 WinRAR 产出的同参数归档做结构对照（无 WinRAR 时空跑，属开发期手段）                          |
 | `NonArchiveDataTests`                                        | 前置/尾随杂数据下的格式定位、归档精确起止、分离结果逐字节相同且 7-Zip 通过、分卷拒绝分离            |
 | `MemoryHardPowTests`                                         | 生产参数与文档一致（`2^22` 块 / 4 lane / 64 抽查 / 275217 字节）；篡改任一层都失效；每 lane 锚点都被校验 |
+| `SevenZipCompressedProbeTests`                               | 7z LZMA1/LZMA2/BZip2 三档的真实样本命中与拒绝、300 个错误密码零误命中、Copy 归档不被抢、多文件/header 加密/未加密不被误接收 |
+| `LzmaStructuralGateTests` / `Lzma2StructuralGateTests`       | 直接度量生产判据的独立通过率（随机字节）；真实流在任意截断位置都必须不被判错；`resetMode 0/1` 首块必须判错、未压缩首块必须报「判不了」 |
+| `ZipCryptoInflateGateTests` / `ZipAesProbeTests` / `ZipCentralDirectoryTests` | ZIP 侧同类守护：deflate 判据强度、PBKDF2 必须输出 `2×keyLen + 2`、EOCD/ZIP64 定位 |
+
+## hashcat 后端（已完整接入）
+
+`ArchivePasswordTestTool/Hashcat/` 负责把「归档 + 字典」准备成 hashcat 能直接吃的东西：`hash.txt`、规范化后的字典、模式编号、`--encoding-from`；并负责判定「什么时候值得用」、「获取 hashcat」、「调用并读回结果」。
+
+设计原因、字段格式与实测标定见 [`HASHCAT-BACKEND.md`](HASHCAT-BACKEND.md)。
+
+要点：
+
+- 支持 **7z / RAR4 / RAR5 / ZIP**，共 8 个 hashcat 模式：`11600`、`12500`（RAR4 头加密）、`13000`、`13600`（WinZip AES）、`17200`/`17210`（ZipCrypto 压缩/不压缩）、`23700`/`23800`（RAR4 数据加密 不压缩/压缩）。库内没有导出器的情形（例如 ZIP 的 AE-1、data descriptor、ZIP64，RAR4 的 RAR 2.x 旧加密、`UNP_VER < 29`、分卷）都报具体原因而不是「结构读不通」。
+- 7z 的「规范化」= 从多个 folder / `-mhe` / 多打包流里**抽出一个可验证的子单元**，不是重新打包（没有密码做不到）。
+- 任何读不通、缺 CRC、缺 `PswCheck`、超体积的情形一律**拒绝导出**，绝不降级。
+- 获取拆成三个各管一件事的模块：`GitHubRelease`（查最新 Release）、`AssetDownloader`（搬字节 + digest 校验）、`HashcatInstaller`（安装策略）。早先它们都长在 `Upgrade` 里，让 hashcat 依赖「自动升级」是语义错位。
+- **追随上游最新版**，不固定 tag：固定版本等于我们替上游判断「哪个版本是好版本」。digest 由 API 直接给出，不预置编译期哈希常量。
+- 版本风险改由「**装完自己查**」兜底：`FindMissingModes` 检查 `modules/module_<mode>.dll`，缺失即 `MissingHashModes` 并如实告知用户这是该 hashcat 版本的限制。`FindInstalled` 的语义是「可用」而非「文件齐全」。
+- 匿名 API 配额是 60 次/小时/**出口 IP**，共享网络下极易耗尽（实测会返回 403）。设 `APTT_GITHUB_TOKEN`（或 `GITHUB_TOKEN`）可升到 5000 次/小时；限流与其它失败分开报，token 失效（401）会退回匿名重试。
+- 落地 `%LOCALAPPDATA%\ArchivePasswordTestTool\hashcat\<版本>\`（可用 `APTT_HASHCAT_CACHE` 换盘），3641 个文件 / 107.8 MiB；解压靠内嵌 `7z.dll`（不要求装 7-Zip CLI）。
+- 解压到 `staging` 再整体 `Move`，避免半解目录被「已安装检测」当成可用；必要时探测一层内容根（真实包是 `hashcat-x.y.z/`）。
+- 解网络下载的第三方包必须防路径穿越：`ArchiveExtractor.SafeCombine` 用解析后的完整路径做前缀比较。
+- 调用层（`HashcatRunner`）**只读 `--status-json`**，不解析人类可读的状态屏：后者的字段名、顺序与列宽都随版本变。注意定时状态是用 `\r` 回行首覆写的，按「换行」读会把整段运行的状态块积成一个逻辑行，直到退出才交付——必须自己按 `\r`/`\n` 双分隔符切流。
+- 退出码 `0`/`1` 才算「跑完了」；`2` 中止、`3` checkpoint、`4` 显存不足、`255` 错误。**主动取消**时进程由我们终止（Windows 退出码 `-1`），按「已取消」处理而不是「未预期退出码」。
+- potfile 与 outfile 都放在临时目录，且 `WorkingDirectory` 必须是 hashcat 安装目录（它按相对路径找 `modules/`）。**因此交给 hashcat 的路径必须全部是绝对路径**：用户给的是相对路径，在 hashcat 的 cwd 下会解析失败（退出码 `-2` + `No such file or directory`）——`HashcatPreparation` 统一 `Path.GetFullPath`，有回归测试。
+- 判定层 `HashcatAdvisor` 是纯函数：可导出 + 有硬件显卡。显卡用 `EnumDisplayDevicesW` 探测（< 1 ms、不启进程），只排除软件渲染/远程适配器，**不区分集显与独显**。
+- 交互默认 N，且只给已知的两个事实（显卡名 / 下载与占用）；**不估算也不展示任何耗时**。`-UseHashcat` 跳过自动判定（导出不支持时会明说原因），`-NoHashcat` 禁用；自动建议路径下重定向既不问也不下载，而显式 `-UseHashcat` 本身没有询问环节，重定向也会照做。
+- 进度：慢哈希 + 整词表时 hashcat 只在整轮结束时才报进度（实测 20 万条全程 `[0, 200000]`），所以进度条保持不确定态、描述里显示 hashcat 报的实时速度，不显示百分比。`APTT_HASHCAT_STATUS_LOG=<文件>` 可把每条状态 JSON 追写下来排查。
+- 命中后**必须用 7-Zip 复核**（`ArchiveContext.TestPassword`），复核不过则回退本方案；hashcat 穷尽则直接出结论——它做的是完整验证，结果面板不带「签名筛选」的保留说明。任何失败都回退，不中断测密。
+- 导出正确性只能靠外部权威验证：`HashcatExportTests` 与 `7z2hashcat 2.0` 逐字段对齐；`HashcatCalibrationTests` 用**真 hashcat** 跑字典，受 `APTT_HASHCAT` 门控（CI 没有 hashcat）：
+
+```powershell
+$env:APTT_HASHCAT = 'C:\path\to\hashcat.exe'
+dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedName~HashcatCalibrationTests"
+Remove-Item Env:\APTT_HASHCAT
+```
+
+这条标定是**发布前必跑**：hash 串字段错一位时 hashcat 不会报错，只会跑完字典说没找到，与「密码不在字典里」无法区分。唯一的例外是 `23800`（RAR4 压缩条目）：RAR 的压缩算法是私有的、没有开源压缩器，本地合成不出「hashcat 真能解压」的样本，因此它只对齐 hashcat 官方 `ST_HASH` 样例做往返验证（`Rar4HashExportTests.OfficialExampleHashesRoundTrip`），端到端校准由同构的 `23700` 覆盖。
+
+端到端安装（真查 latest + 真下载 23 MB + 解压 3641 文件）同样门控：
+
+```powershell
+$env:APTT_GITHUB_TOKEN = gh auth token   # 出口 IP 匿名配额耗尽时才需要
+$env:APTT_HASHCAT_INSTALL = '1'
+dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedName~FullInstallDownloadsLatestReleaseAndVerifiesModes"
+Remove-Item Env:\APTT_HASHCAT_INSTALL
+```
 
 ## 字典编码
 
-`DictionaryEncoding` 按文件探测编码，**不能硬定 UTF-8**：GBK 密码本（简中 Windows
-记事本另存为 ANSI 的默认结果）整份读成乱码时，密码就在字典里也必然报"未找到"。
+`DictionaryEncoding` 按文件探测编码，**不能硬定 UTF-8**：非 UTF-8 密码本（记事本「另存为 ANSI」
+的默认产物）整份读成乱码时，密码就在字典里也必然报"未找到"。
 
-探测顺序：BOM → 严格 UTF-8 校验（64KB 窗口，容忍切在多字节字符中间）→ GBK(936) → 系统 ANSI。
+探测顺序：BOM → 严格 UTF-8 校验（64KB 窗口，容忍切在多字节字符中间）→ 系统 ANSI 代码页。
+末级刻意不针对任何具体代码页：非 UTF-8 文本的来源就是「保存时用了当前系统的 ANSI 代码页」，
+直接问系统要这个代码页，代码里不假定任何语言环境。
 探测到非 UTF-8 时界面会提示一行，避免用户对"怪字符"密码困惑。
 
 两个 .NET 陷阱：
 
 - `Encoding.Default` 在 .NET Core 起**恒为 UTF-8**，不是系统 ANSI
-- `Encoding.GetEncoding(936)` 需先 `Encoding.RegisterProvider(CodePagesEncodingProvider.Instance)`
+- 取系统 ANSI 代码页需先 `Encoding.RegisterProvider(CodePagesEncodingProvider.Instance)`
   否则抛 `NotSupportedException`。该包在 .NET 10 内置（`NU1510` 会提示无需显式引用），
   但**引用 `CodePagesEncodingProvider` 会让裁剪器保留整份代码页数据：实测 +494 KB（+4%）**。
-  这是"能破解 GBK 字典 vs 不能"的必要代价。
+  这是"能破解非 UTF-8 字典 vs 不能"的必要代价。
 
 ## 多语言资源约定
 
@@ -1380,5 +1597,5 @@ git push origin 2.1.0-Release
 - 源码统一 **UTF-8 无 BOM**（根目录 `.editorconfig` 声明 `charset = utf-8`），行尾 CRLF
 - 命名：类型/方法/属性 PascalCase，私有字段 `_camelCase`，参数 camelCase，**不使用下划线命名**
 - 修改 UTF-8 文件时避免使用 PowerShell 5.1 的 `Get-Content/Set-Content` 往返
-  （按 ANSI/GBK 解码会破坏中文），需要脚本处理时用 .NET 的
+  （它按系统 ANSI 解码，会破坏非 ASCII 字符），需要脚本处理时用 .NET 的
   `[System.IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)` 或 Python `newline=''`

@@ -7,7 +7,7 @@ namespace ArchivePasswordTestTool.Tests;
 public class InteractiveInputTests
 {
     [Fact]
-    public void FastSuccessiveCharacters_AreBurst()
+    public void FastSuccessiveCharactersAreBurst()
     {
         // 拖放/粘贴：字符间隔 1~5ms，应识别为突发输入
         Assert.True(InteractivePrompts.UpdateBurstState(false, 1));
@@ -16,7 +16,7 @@ public class InteractiveInputTests
     }
 
     [Fact]
-    public void SlowTypingAfterIdle_IsNotBurst()
+    public void SlowTypingAfterIdleIsNotBurst()
     {
         // 粘贴结束后停顿再打字：间隔超过粘贴空闲阈值 → 复位为手动打字
         Assert.False(InteractivePrompts.UpdateBurstState(true, 300));
@@ -24,7 +24,7 @@ public class InteractiveInputTests
     }
 
     [Fact]
-    public void MediumGap_KeepsPreviousState()
+    public void MediumGapKeepsPreviousState()
     {
         // 60~250ms 之间的间隔不足以判定切换：维持原状态
         Assert.True(InteractivePrompts.UpdateBurstState(true, 100));

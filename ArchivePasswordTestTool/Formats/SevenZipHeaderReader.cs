@@ -37,6 +37,24 @@ namespace ArchivePasswordTestTool
 
         /// <summary>归档内文件名（取扩展名定位格式签名）</summary>
         public required string EntryName { get; init; }
+
+        /// <summary>AES 之后那个 coder 的方法 ID（<c>00</c> = Copy、<c>03 01 01</c> = LZMA1、<c>21</c> = LZMA2……）</summary>
+        public required byte[] ContentMethod { get; init; }
+
+        /// <summary>AES 之后那个 coder 的属性（Copy 为 null）；LZMA1 的 5 字节属性就在这里</summary>
+        public required byte[]? ContentProperties { get; init; }
+
+        /// <summary>内容 coder 输出的字节数（Copy 时即原文件大小）</summary>
+        public required ulong ContentSize { get; init; }
+
+        /// <summary>
+        /// 内容编码是否为 Copy（不压缩）。
+        /// <para>
+        /// 必须显式判断：解析阶段为了支持压缩编码已经把约束放宽成「AES 在最前」,
+        /// 不再隐含「后面必是 Copy」。依赖隐含约束会让判据随解析逻辑一起漂移。
+        /// </para>
+        /// </summary>
+        public bool IsCopyContent => ContentMethod is [(byte)SevenZipHeaderReader.CopyMethodId];
     }
 
     /// <summary>
@@ -71,8 +89,8 @@ namespace ArchivePasswordTestTool
         /// <summary>7zAES 的方法 ID（<c>06 F1 07 01</c>）</summary>
         private static readonly byte[] AesMethodId = [0x06, 0xF1, 0x07, 0x01];
 
-        /// <summary>7z 的「不压缩 / 存储」方法 ID</summary>
-        private const byte CopyMethodId = 0x00;
+        /// <summary>7z 的「不压缩 / 存储」方法 ID（布局类也要用，不能是 private）</summary>
+        internal const byte CopyMethodId = 0x00;
 
         // 段 ID（数字即 7z 格式规范里的取值）
         private const byte KEnd = 0x00;
@@ -449,6 +467,188 @@ namespace ArchivePasswordTestTool
             return ParsePlainProofHeader(stream, signatureOffset, plainBase);
         }
 
+        /// <summary>
+        /// 读出 hashcat 导出所需的 folder 级信息（含编码头形态）。
+        /// <para>
+        /// 与 <see cref="TryReadProofMaterial"/> 的区别：这里要的是「能不能还原出一个可验证的 folder」，
+        /// 所以必须区分编码头（<c>-mhe</c>）与明文头两种情况，并保留每个 folder 的打包流位置、CRC 与首个子流长度。
+        /// 返回 <see langword="null"/> 表示结构读不通；返回非空但没有任何可用 folder 表示「结构正常但没有可验证的加密流」。
+        /// </para>
+        /// </summary>
+        public static SevenZipHashLayout? TryReadHashLayout(string archivePath, long signatureOffset)
+        {
+            try
+            {
+                using var stream = new FileStream(
+                    archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 4096);
+
+                return TryReadHashLayout(stream, signatureOffset);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>同 <see cref="TryReadHashLayout(string, long)"/>，但复用调用方已打开的流（分卷时传 <see cref="Proof.LogicalFileStream"/>）</summary>
+        public static SevenZipHashLayout? TryReadHashLayout(Stream stream, long signatureOffset)
+        {
+            if (signatureOffset < 0 || stream.Length < signatureOffset + SignatureSize)
+            {
+                return null;
+            }
+
+            byte[] signature = new byte[SignatureSize];
+            stream.Position = signatureOffset;
+            if (!TryReadExactly(stream, signature) || !signature.AsSpan(0, Signature.Length).SequenceEqual(Signature))
+            {
+                return null;
+            }
+
+            ulong nextHeaderOffset = BinaryPrimitives.ReadUInt64LittleEndian(signature.AsSpan(12));
+            ulong nextHeaderSize = BinaryPrimitives.ReadUInt64LittleEndian(signature.AsSpan(20));
+
+            if (nextHeaderSize == 0 || nextHeaderSize > MaxHeaderSize)
+            {
+                return null;
+            }
+
+            long nextHeaderPosition = signatureOffset + SignatureSize + (long)nextHeaderOffset;
+            if (nextHeaderPosition < 0 || nextHeaderPosition + (long)nextHeaderSize > stream.Length)
+            {
+                return null;
+            }
+
+            byte[] nextHeader = new byte[(int)nextHeaderSize];
+            stream.Position = nextHeaderPosition;
+            if (!TryReadExactly(stream, nextHeader))
+            {
+                return null;
+            }
+
+            StreamsInfo? streams = null;
+            bool encodedHeader = nextHeader[0] == KEncodedHeader;
+
+            if (encodedHeader)
+            {
+                // `-mhe`：真正的数据 folder 在加过密的头里，读不到；但这一个 folder（加密头本身）
+                // 的 CRC 与 KDF 参数都在明文里，所以它自己就是一个可验证单元
+                var encodedReader = new SpanReader(nextHeader, 1);
+                if (!TryReadStreamsInfo(ref encodedReader, out StreamsInfo encodedStreams))
+                {
+                    return null;
+                }
+
+                streams = encodedStreams;
+            }
+            else if (nextHeader[0] == KHeader)
+            {
+                var reader = new SpanReader(nextHeader, 1);
+
+                while (reader.TryReadByte(out byte section))
+                {
+                    if (section == KEnd)
+                    {
+                        break;
+                    }
+
+                    switch (section)
+                    {
+                        case KMainStreamsInfo:
+                            if (!TryReadStreamsInfo(ref reader, out StreamsInfo mainStreams))
+                            {
+                                return null;
+                            }
+
+                            streams = mainStreams;
+                            break;
+
+                        case KAdditionalStreamsInfo:
+                            if (!TryReadStreamsInfo(ref reader, out _))
+                            {
+                                return null;
+                            }
+
+                            break;
+
+                        case KArchiveProperties:
+                            if (!TrySkipProperties(ref reader))
+                            {
+                                return null;
+                            }
+
+                            break;
+
+                        case KFilesInfo:
+                            if (!TryReadFilesInfo(ref reader, out _, out _, out _))
+                            {
+                                return null;
+                            }
+
+                            break;
+
+                        default:
+                            return null;
+                    }
+                }
+            }
+            else
+            {
+                return null;
+            }
+
+            if (streams is null || streams.Value.PackSizes.Count == 0)
+            {
+                return null;
+            }
+
+            StreamsInfo info = streams.Value;
+            var folders = new List<SevenZipHashFolder>(info.AllFolderCoders.Count);
+
+            long packOffset = signatureOffset + SignatureSize + (long)info.PackPos;
+            int packSizeIndex = 0;
+
+            for (int i = 0; i < info.AllFolderCoders.Count; i++)
+            {
+                int packStreams = i < info.AllFolderPackStreamCount.Count ? info.AllFolderPackStreamCount[i] : 1;
+                if (packStreams <= 0 || packSizeIndex + packStreams > info.PackSizes.Count)
+                {
+                    return null;
+                }
+
+                long packedSize = 0;
+                for (int k = 0; k < packStreams; k++)
+                {
+                    packedSize += (long)info.PackSizes[packSizeIndex + k];
+                }
+
+                uint? crc = i < info.AllFolderFirstSubstreamCrc.Count ? info.AllFolderFirstSubstreamCrc[i] : null;
+                if (crc is null && i < info.AllFolderCrc.Count)
+                {
+                    crc = info.AllFolderCrc[i];
+                }
+
+                ulong crcDataLength = i < info.AllFolderFirstSubstreamSize.Count
+                    ? info.AllFolderFirstSubstreamSize[i]
+                    : 0;
+
+                folders.Add(new SevenZipHashFolder
+                {
+                    Coders = info.AllFolderCoders[i],
+                    CoderUnpackSizes = info.AllFolderUnpackSizes[i],
+                    PackedOffset = packOffset,
+                    PackedSize = packedSize,
+                    Crc32 = crc,
+                    CrcDataLength = crcDataLength,
+                });
+
+                packOffset += packedSize;
+                packSizeIndex += packStreams;
+            }
+
+            return new SevenZipHashLayout { IsEncodedHeader = encodedHeader, Folders = folders };
+        }
+
         private static SevenZipStoreLayout? Parse(byte[] header, long signatureOffset)
         {
             var reader = new SpanReader(header);
@@ -467,6 +667,7 @@ namespace ArchivePasswordTestTool
             CoderInfo[] coders = [];
             ulong[] unpackSizes = [];
             bool chainIsAesThenCopy = false;
+            bool chainIsAesFirst = false;
             int numUnpackStreams = 1;
 
             int fileCount = -1;
@@ -495,6 +696,7 @@ namespace ArchivePasswordTestTool
                         coders = info.FirstFolderCoders;
                         unpackSizes = info.FirstFolderUnpackSizes;
                         chainIsAesThenCopy = info.FirstFolderIsAesThenCopy;
+                        chainIsAesFirst = info.FirstFolderIsAesFirst;
 
                         // kSubStreamsInfo 未出现时，每个 folder 默认 1 个子流
                         numUnpackStreams = info.NumUnpackStreams.Count > 0 ? info.NumUnpackStreams[0] : 1;
@@ -535,13 +737,13 @@ namespace ArchivePasswordTestTool
                 return null;
             }
 
-            // 目标：单文件夹、单打包流、单文件，且编码链恰好是 [AES, Copy]
+            // 目标：单文件夹、单打包流、单文件，且编码链首是 AES
             if (folderCount != 1 || packStreamCount != 1 || fileCount != 1)
             {
                 return null;
             }
 
-            if (firstEntryIsEmpty || entryName is null || !chainIsAesThenCopy || coders.Length != 2)
+            if (firstEntryIsEmpty || entryName is null || !chainIsAesFirst || coders.Length != 2)
             {
                 return null;
             }
@@ -551,12 +753,22 @@ namespace ArchivePasswordTestTool
                 return null;
             }
 
-            // AES-CBC 把数据补齐到 16 的倍数；最后一个 coder（Copy）的输出才是原文件大小
+            // 打包流必须落在 16 字节的整数倍上：AES-CBC 一定补零。
+            // Copy 时它还必须正好等于「明文补齐后的长度」（多一位少一位都说明结构读错了）；
+            // 压缩时打包长度与原文件大小无关，只校验对齐
             const int blockSize = SevenZipAesKeyDerivation.BlockSize;
-            ulong unpackedSize = unpackSizes[1];
-            ulong expectedPackedSize = (unpackedSize + blockSize - 1) / blockSize * blockSize;
+            ulong contentSize = unpackSizes[1];
 
-            if (packSize != expectedPackedSize || packSize < blockSize)
+            if (chainIsAesThenCopy)
+            {
+                ulong expectedPackedSize = (contentSize + blockSize - 1) / blockSize * blockSize;
+                if (packSize != expectedPackedSize)
+                {
+                    return null;
+                }
+            }
+
+            if (packSize == 0 || packSize % blockSize != 0)
             {
                 return null;
             }
@@ -573,6 +785,9 @@ namespace ArchivePasswordTestTool
                 PackedOffset = packedOffset,
                 PackedSize = (long)packSize,
                 EntryName = entryName,
+                ContentMethod = coders[1].Method,
+                ContentProperties = coders[1].Properties,
+                ContentSize = contentSize,
             };
         }
 
@@ -600,9 +815,22 @@ namespace ArchivePasswordTestTool
 
             /// <summary>每个 folder 的链首是否为 AES</summary>
             public List<bool> AllFolderAesFirst;
+
+            /// <summary>每个 folder 的 folder 级 CRC32；未定义时为 null（与 <see cref="AllFolderCoders"/> 同序）</summary>
+            public List<uint?> AllFolderCrc;
+
+            /// <summary>每个 folder 占用的打包流条数（一个 folder 可以吃掉多条打包流，导出时必须按累加计算偏移）</summary>
+            public List<int> AllFolderPackStreamCount;
+
+            /// <summary>每个 folder 第一个子流的解压后长度；子流数未知时与 folder 解压尺寸相同</summary>
+            public List<ulong> AllFolderFirstSubstreamSize;
+
+            /// <summary>每个 folder 第一个子流的 CRC32；未定义时为 null</summary>
+            public List<uint?> AllFolderFirstSubstreamCrc;
         }
 
-        private readonly struct CoderInfo(byte[] method, byte[]? properties)
+        /// <summary>一个 coder 的方法 ID 与属性（导出器需要按同一顺序解读 coder 链）</summary>
+        internal readonly struct CoderInfo(byte[] method, byte[]? properties)
         {
             public byte[] Method { get; } = method;
 
@@ -620,6 +848,10 @@ namespace ArchivePasswordTestTool
                 AllFolderCoders = [],
                 AllFolderUnpackSizes = [],
                 AllFolderAesFirst = [],
+                AllFolderCrc = [],
+                AllFolderPackStreamCount = [],
+                AllFolderFirstSubstreamSize = [],
+                AllFolderFirstSubstreamCrc = [],
             };
 
             while (reader.TryReadByte(out byte section))
@@ -627,6 +859,9 @@ namespace ArchivePasswordTestTool
                 switch (section)
                 {
                     case KEnd:
+                        // 可能整个 kSubStreamsInfo 段都不存在（单 folder 单子流时），
+                        // 所以既要在这里兜底，也要在 kSubStreamsInfo 结束时兜底
+                        FinalizeFirstSubstreamSizes(info);
                         return true;
 
                     case KPackInfo:
@@ -744,7 +979,7 @@ namespace ArchivePasswordTestTool
 
                             for (ulong i = 0; i < folderCount; i++)
                             {
-                                if (!TryReadFolder(ref reader, out CoderInfo[] folderCoderList, out bool isAesThenCopy, out bool isAesFirst))
+                                if (!TryReadFolder(ref reader, out CoderInfo[] folderCoderList, out bool isAesThenCopy, out bool isAesFirst, out int packedStreams))
                                 {
                                     return false;
                                 }
@@ -756,6 +991,10 @@ namespace ArchivePasswordTestTool
                                 info.AllFolderCoders.Add(folderCoderList);
                                 info.AllFolderUnpackSizes.Add([]);
                                 info.AllFolderAesFirst.Add(isAesFirst);
+                                info.AllFolderPackStreamCount.Add(packedStreams);
+                                info.AllFolderCrc.Add(null);
+                                info.AllFolderFirstSubstreamSize.Add(0);
+                                info.AllFolderFirstSubstreamCrc.Add(null);
                             }
 
                             break;
@@ -787,17 +1026,27 @@ namespace ArchivePasswordTestTool
                         }
 
                     case KCRC:
-                        if (!TrySkipDigests(ref reader, folderCoders.Count, out bool firstFolderCrcDefined))
                         {
-                            return false;
-                        }
+                            if (!TryReadDigests(ref reader, folderCoders.Count, out List<uint?> folderCrc))
+                            {
+                                return false;
+                            }
 
-                        if (folderCoders.Count > 0)
-                        {
-                            info.FirstFolderCrcDefined = firstFolderCrcDefined;
-                        }
+                            if (folderCoders.Count > 0)
+                            {
+                                info.FirstFolderCrcDefined = folderCrc[0] is not null;
+                            }
 
-                        break;
+                            for (int f = 0; f < folderCrc.Count; f++)
+                            {
+                                if (f < info.AllFolderCrc.Count)
+                                {
+                                    info.AllFolderCrc[f] = folderCrc[f];
+                                }
+                            }
+
+                            break;
+                        }
 
                     default:
                         return false;
@@ -811,11 +1060,12 @@ namespace ArchivePasswordTestTool
         /// 解析单个 folder 的 coder 列表、绑定对与打包流索引，并判断它是否恰为 [AES, Copy] 的直连链。
         /// 复杂 coder（多入多出）与 alternative methods 一律拒绝。
         /// </summary>
-        private static bool TryReadFolder(ref SpanReader reader, out CoderInfo[] coders, out bool isAesThenCopy, out bool isAesFirst)
+        private static bool TryReadFolder(ref SpanReader reader, out CoderInfo[] coders, out bool isAesThenCopy, out bool isAesFirst, out int packedStreamCount)
         {
             coders = [];
             isAesThenCopy = false;
             isAesFirst = false;
+            packedStreamCount = 0;
 
             if (!reader.TryReadNumber(out ulong numCoders) || numCoders == 0 || numCoders > MaxCoders)
             {
@@ -886,15 +1136,15 @@ namespace ArchivePasswordTestTool
             }
 
             // 打包流数为 1 时索引由约束推导，不占字节；多个时显式列出（每项一个 vint，不是每项一个字节）
-            int packedStreamCount = totalInStreams - bindPairCount;
-            if (packedStreamCount <= 0)
+            int folderPackedStreamCount = totalInStreams - bindPairCount;
+            if (folderPackedStreamCount <= 0)
             {
                 return false;
             }
 
-            if (packedStreamCount > 1)
+            if (folderPackedStreamCount > 1)
             {
-                for (int i = 0; i < packedStreamCount; i++)
+                for (int i = 0; i < folderPackedStreamCount; i++)
                 {
                     if (!reader.TryReadNumber(out _))
                     {
@@ -902,6 +1152,8 @@ namespace ArchivePasswordTestTool
                     }
                 }
             }
+
+            packedStreamCount = folderPackedStreamCount;
 
             // 只认「两个简单 coder，且第 2 个的输入来自第 1 个的输出」：
             // 这样唯一的未绑定输入是 coder[0]，即打包流先喂 AES、AES 的输出再喂 Copy
@@ -930,6 +1182,7 @@ namespace ArchivePasswordTestTool
                 switch (section)
                 {
                     case KEnd:
+                        FinalizeFirstSubstreamSizes(info);
                         return true;
 
                     case KNumUnPackStream:
@@ -951,17 +1204,36 @@ namespace ArchivePasswordTestTool
                         {
                             // 只有子流数 > 1 的 folder 才有条目，且每个只写 n-1 个（最后一个由 folder 大小推出）。
                             // 每个尺寸是一个 vint：不能按条目数跳字节（9F 40 这种两字节编码会立刻错位）
-                            int count = 0;
                             for (int i = 0; i < info.FolderCount; i++)
                             {
-                                count += Math.Max(0, StreamsInFolder(info, i) - 1);
-                            }
-
-                            for (int i = 0; i < count; i++)
-                            {
-                                if (!reader.TryReadNumber(out _))
+                                int streams = StreamsInFolder(info, i);
+                                ulong folderTotal = 0;
+                                if (i < info.AllFolderUnpackSizes.Count && info.AllFolderUnpackSizes[i].Length > 0)
                                 {
-                                    return false;
+                                    folderTotal = info.AllFolderUnpackSizes[i][^1];
+                                }
+
+                                // 子流数为 1 时，唯一子流就是整个 folder
+                                ulong first = folderTotal;
+                                if (streams > 1)
+                                {
+                                    if (!reader.TryReadNumber(out first))
+                                    {
+                                        return false;
+                                    }
+
+                                    for (int k = 1; k < streams - 1; k++)
+                                    {
+                                        if (!reader.TryReadNumber(out _))
+                                        {
+                                            return false;
+                                        }
+                                    }
+                                }
+
+                                if (i < info.AllFolderFirstSubstreamSize.Count)
+                                {
+                                    info.AllFolderFirstSubstreamSize[i] = first;
                                 }
                             }
 
@@ -970,21 +1242,39 @@ namespace ArchivePasswordTestTool
 
                     case KCRC:
                         {
-                            // 摘要数 = 子流数 > 1 或 folder 级 CRC 未定义的 folder 的子流数之和
-                            int digests = 0;
+                            // 摘要数：子流数为 1 且 folder 级 CRC 已定义的 folder 不重复存
+                            var slots = new List<(int Folder, int Index)>();
                             for (int i = 0; i < info.FolderCount; i++)
                             {
                                 int streams = StreamsInFolder(info, i);
-                                bool crcDefined = i == 0 && info.FirstFolderCrcDefined;
-                                if (streams != 1 || !crcDefined)
+                                bool folderCrcDefined = i < info.AllFolderCrc.Count && info.AllFolderCrc[i] is not null;
+                                if (streams == 1 && folderCrcDefined)
                                 {
-                                    digests += streams;
+                                    continue;
+                                }
+
+                                for (int s = 0; s < streams; s++)
+                                {
+                                    slots.Add((i, s));
                                 }
                             }
 
-                            if (!TrySkipDigests(ref reader, digests, out _))
+                            if (!TryReadDigests(ref reader, slots.Count, out List<uint?> crcs))
                             {
                                 return false;
+                            }
+
+                            for (int k = 0; k < slots.Count; k++)
+                            {
+                                if (slots[k].Index != 0)
+                                {
+                                    continue;
+                                }
+
+                                if (slots[k].Folder < info.AllFolderFirstSubstreamCrc.Count)
+                                {
+                                    info.AllFolderFirstSubstreamCrc[slots[k].Folder] = crcs[k];
+                                }
                             }
 
                             break;
@@ -1000,6 +1290,31 @@ namespace ArchivePasswordTestTool
 
         private static int StreamsInFolder(StreamsInfo info, int folderIndex) =>
             folderIndex < info.NumUnpackStreams.Count ? info.NumUnpackStreams[folderIndex] : 1;
+
+        /// <summary>
+        /// 补齐第一个子流的长度。
+        /// <para>
+        /// <c>kSize</c> 段<b>只在子流数 &gt; 1 时出现</b>：子流数为 1 时「第一个子流」就是整个 folder，
+        /// 尺寸由 <c>CodersUnPackSize</c> 给出，不会写进字节流。所以读不到 <c>kSize</c> 不代表没有尺寸，
+        /// 而是要用 folder 的解压尺寸兜底——忘了这一步，单文件夹归档的 CRC 覆盖长度会恒为 0，
+        /// 导出器就会把「完全正常」的归档判成缺校验值。
+        /// </para>
+        /// </summary>
+        private static void FinalizeFirstSubstreamSizes(StreamsInfo info)
+        {
+            for (int i = 0; i < info.AllFolderFirstSubstreamSize.Count; i++)
+            {
+                if (info.AllFolderFirstSubstreamSize[i] != 0)
+                {
+                    continue;
+                }
+
+                if (i < info.AllFolderUnpackSizes.Count && info.AllFolderUnpackSizes[i].Length > 0)
+                {
+                    info.AllFolderFirstSubstreamSize[i] = info.AllFolderUnpackSizes[i][^1];
+                }
+            }
+        }
 
         private static bool TryReadFilesInfo(
             ref SpanReader reader,
@@ -1128,6 +1443,63 @@ namespace ArchivePasswordTestTool
             return reader.TrySkip(defined * sizeof(uint));
         }
 
+        /// <summary>
+        /// 读出摘要表（与 <see cref="TrySkipDigests"/> 同一编码，但保留 CRC 值）。
+        /// 未定义的条目在结果里是 <see langword="null"/>——「没存 CRC」与「CRC 恰好是 0」必须区分，
+        /// 否则导出器会把缺校验值的 folder 当成可用。
+        /// </summary>
+        private static bool TryReadDigests(ref SpanReader reader, int count, out List<uint?> values)
+        {
+            values = new List<uint?>(Math.Max(0, count));
+
+            if (count <= 0)
+            {
+                return true;
+            }
+
+            if (!reader.TryReadByte(out byte allAreDefined))
+            {
+                return false;
+            }
+
+            bool[] defined = new bool[count];
+            if (allAreDefined == 0)
+            {
+                int bitmapSize = (count + 7) / 8;
+                if (!reader.TrySlice(bitmapSize, out ReadOnlySpan<byte> bitmap))
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    defined[i] = (bitmap[i >> 3] & (0x80 >> (i & 7))) != 0;
+                }
+            }
+            else
+            {
+                Array.Fill(defined, true);
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                if (!defined[i])
+                {
+                    values.Add(null);
+                    continue;
+                }
+
+                if (!reader.TrySlice(sizeof(uint), out ReadOnlySpan<byte> raw))
+                {
+                    return false;
+                }
+
+                values.Add(BinaryPrimitives.ReadUInt32LittleEndian(raw));
+            }
+
+            return true;
+        }
+
         private static bool TrySkipProperties(ref SpanReader reader)
         {
             while (reader.TryReadByte(out byte property))
@@ -1227,5 +1599,37 @@ namespace ArchivePasswordTestTool
 
             public bool TrySkip(int count) => TrySlice(count, out _);
         }
+    }
+
+    /// <summary>单个 folder 的导出信息</summary>
+    internal sealed class SevenZipHashFolder
+    {
+        /// <summary>coder 链（顺序即数据流经过的顺序）</summary>
+        public required SevenZipHeaderReader.CoderInfo[] Coders { get; init; }
+
+        /// <summary>每个 coder 输出的解压后长度（与本 folder 的 coder 链同序）</summary>
+        public required ulong[] CoderUnpackSizes { get; init; }
+
+        /// <summary>打包流在文件中的绝对偏移</summary>
+        public required long PackedOffset { get; init; }
+
+        /// <summary>本 folder 占用的打包流总长度</summary>
+        public required long PackedSize { get; init; }
+
+        /// <summary>可用于校验的 CRC32；未定义时为 <see langword="null"/></summary>
+        public required uint? Crc32 { get; init; }
+
+        /// <summary>这个 CRC 覆盖的解压后字节数（首个子流长度）</summary>
+        public required ulong CrcDataLength { get; init; }
+    }
+
+    /// <summary>7z 归档里可导出的 folder 集合</summary>
+    internal sealed class SevenZipHashLayout
+    {
+        /// <summary>是否为编码头形态（<c>-mhe</c> 或头被压缩）：此时唯一的 folder 就是头本身</summary>
+        public required bool IsEncodedHeader { get; init; }
+
+        /// <summary>全部 folder（顺序与归档中的顺序一致，偏移已换算成文件绝对位置）</summary>
+        public required List<SevenZipHashFolder> Folders { get; init; }
     }
 }

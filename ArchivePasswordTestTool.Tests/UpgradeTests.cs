@@ -194,16 +194,16 @@ public class UpgradeTests
     [Fact]
     public void DownloadCandidatesPreferApiUrlOverBrowserUrl()
     {
-        string upgradePath = Path.Combine(
-            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Upgrade.cs");
-        string source = File.ReadAllText(upgradePath);
+        string downloaderPath = Path.Combine(
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Update", "AssetDownloader.cs");
+        string source = File.ReadAllText(downloaderPath);
 
         int candidates = source.IndexOf(
-            "private static IEnumerable<(string? Url, bool AcceptOctetStream)> DownloadCandidates",
+            "private static IEnumerable<(string Url, bool AcceptOctetStream)> DownloadCandidates",
             StringComparison.Ordinal);
-        Assert.True(candidates >= 0, "Upgrade.cs 中未找到 DownloadCandidates");
+        Assert.True(candidates >= 0, "AssetDownloader.cs 中未找到 DownloadCandidates");
 
-        int methodEnd = source.IndexOf("\n        private static void DownloadFile(", candidates, StringComparison.Ordinal);
+        int methodEnd = source.IndexOf("\n        private static void Transfer(", candidates, StringComparison.Ordinal);
         Assert.True(methodEnd > candidates, "未找到 DownloadCandidates 的结束边界");
 
         string body = source[candidates..methodEnd];
@@ -222,12 +222,12 @@ public class UpgradeTests
     [Fact]
     public void DownloadTriesBothTlsModes()
     {
-        string upgradePath = Path.Combine(
-            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Upgrade.cs");
-        string source = File.ReadAllText(upgradePath);
+        string downloaderPath = Path.Combine(
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Update", "AssetDownloader.cs");
+        string source = File.ReadAllText(downloaderPath);
 
         int method = source.IndexOf(
-            "private static void DownloadFile(string url, string destination, bool useEmptySni, bool acceptOctetStream)",
+            "private static void Transfer(string url, string destination, bool useEmptySni, bool acceptOctetStream)",
             StringComparison.Ordinal);
         Assert.True(method >= 0, "未找到下载实现");
 
@@ -245,16 +245,16 @@ public class UpgradeTests
     [Fact]
     public void ApiAssetUrlRequestsOctetStream()
     {
-        string upgradePath = Path.Combine(
-            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Upgrade.cs");
-        string source = File.ReadAllText(upgradePath);
+        string downloaderPath = Path.Combine(
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Update", "AssetDownloader.cs");
+        string source = File.ReadAllText(downloaderPath);
 
         int candidates = source.IndexOf(
-            "private static IEnumerable<(string? Url, bool AcceptOctetStream)> DownloadCandidates",
+            "private static IEnumerable<(string Url, bool AcceptOctetStream)> DownloadCandidates",
             StringComparison.Ordinal);
         Assert.True(candidates >= 0);
 
-        int methodEnd = source.IndexOf("\n        private static void DownloadFile(", candidates, StringComparison.Ordinal);
+        int methodEnd = source.IndexOf("\n        private static void Transfer(", candidates, StringComparison.Ordinal);
         string body = source[candidates..methodEnd];
 
         Assert.Contains("yield return (asset.Url, true)", body, StringComparison.Ordinal);
@@ -301,7 +301,7 @@ public class UpgradeTests
     public void DownloadStartsInBackgroundTaskAndStaysSilent()
     {
         string upgradePath = Path.Combine(
-            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Upgrade.cs");
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Update", "Upgrade.cs");
         string source = File.ReadAllText(upgradePath);
 
         int method = source.IndexOf("private static UpdateOutcome? CheckAndDownload(", StringComparison.Ordinal);
@@ -311,7 +311,7 @@ public class UpgradeTests
         Assert.True(methodEnd > method, "未找到 CheckAndDownload 的结束边界");
 
         string body = source[method..methodEnd];
-        Assert.Contains("DownloadFile(asset, downloading)", body, StringComparison.Ordinal);
+        Assert.Contains("AssetDownloader.Download(asset, downloading)", body, StringComparison.Ordinal);
         Assert.Contains("PendingUpdate.ReadyPath", body, StringComparison.Ordinal);
         Assert.DoesNotContain("AnsiConsole", body, StringComparison.Ordinal);
         Assert.DoesNotContain("Ui.Write", body, StringComparison.Ordinal);

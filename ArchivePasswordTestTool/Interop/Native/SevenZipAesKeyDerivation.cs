@@ -16,7 +16,7 @@ namespace ArchivePasswordTestTool
     /// </para>
     /// <para>
     /// 用 Windows CNG（bcrypt）而非托管 SHA256：CNG 的 SHA-256 走 SHA-NI 硬件指令
-    /// （本机实测约 2 GB/s，比 SHA-1 的 0.8 GB/s 还快），且与 <see cref="Rar4KeyDerivation"/>
+    /// （实测约 2 GB/s，比 SHA-1 的 0.8 GB/s 还快），且与 <see cref="Rar4KeyDerivation"/>
     /// 共用同一套「分批喂数据」的写法，避免为每轮做一次 P/Invoke。
     /// </para>
     /// </summary>

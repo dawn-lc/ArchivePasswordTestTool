@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -25,29 +24,7 @@ namespace ArchivePasswordTestTool
     /// </summary>
     internal sealed class Rar4StoreProbe : IPasswordProbe
     {
-        // RAR4 头部类型（单字节字段，不能按 2 字节读取——紧随其后就是 HEAD_FLAGS）
-        private const byte MainHeadType = 0x73;
-        private const byte FileHeadType = 0x74;
-
-        // MHD_*
-        private const ushort MhdMultVolume = 0x0001;
-        private const ushort MhdPassword = 0x0080;
-
-        // LHD_*
-        private const ushort LhdSplitBefore = 0x0001;
-        private const ushort LhdSplitAfter = 0x0002;
-        private const ushort LhdPassword = 0x0004;
-        private const ushort LhdLarge = 0x0100;
-        private const ushort LhdSalt = 0x0400;
-
-        private const int SignatureSize = 7;
-        private const int MainHeaderBaseSize = 13;
-        private const int FileHeaderBaseSize = 32;
-        private const int BlockSize = 16;
-        private const byte MethodStored = 0x30;
-
-        /// <summary>RAR4 头部最大读取窗口：文件名过长时放弃快速判错</summary>
-        private const int HeaderReadWindow = 64 * 1024;
+        private const int BlockSize = Rar4HeaderReader.BlockSize;
 
         [ThreadStatic]
         private static Aes? _aes;
@@ -89,7 +66,7 @@ namespace ArchivePasswordTestTool
         /// <param name="info">已探测的归档信息（必须来自真实打开成功的归档）</param>
         public static Rar4StoreProbe? TryCreate(string archivePath, ArchiveInfo info)
         {
-            // 只处理 RAR4：RAR5 的 PswCheck 由 7-Zip 自己快速判错，不需要本机制
+            // 只处理 RAR4：RAR5 的 PswCheck 由 7-Zip 自己快速判错，不需要这套机制
             if (info.Type != SevenZipGuids.CLSID_CFormatRar)
             {
                 return null;
@@ -111,111 +88,56 @@ namespace ArchivePasswordTestTool
             try
             {
                 using var stream = File.OpenRead(archivePath);
-                long fileLength = stream.Length;
-                int window = (int)Math.Min(fileLength - signatureOffset, HeaderReadWindow);
-                if (window < SignatureSize + MainHeaderBaseSize)
+
+                if (!Rar4HeaderReader.TryReadLayout(stream, signatureOffset, out Rar4ArchiveLayout layout))
                 {
                     return null;
                 }
 
-                byte[] head = new byte[window];
-                _ = stream.Seek(signatureOffset, SeekOrigin.Begin);
-                stream.ReadExactly(head);
-
-                int p = SignatureSize;
-
-                // ---- 主头 ----
-                if (head[p + 2] != MainHeadType)
+                if (layout.IsHeaderEncrypted || layout.IsMultiVolume || layout.Files.Count != 1)
                 {
                     return null;
                 }
 
-                ushort mainFlags = ReadUInt16(head, p + 3);
-                ushort mainSize = ReadUInt16(head, p + 5);
-                if (mainSize < MainHeaderBaseSize)
-                {
-                    return null;
-                }
+                Rar4FileEntry file = layout.Files[0];
 
-                // 分卷（后续数据在其他文件）与 header 加密都不适用
-                if ((mainFlags & (MhdMultVolume | MhdPassword)) != 0)
-                {
-                    return null;
-                }
-
-                p += mainSize;
-
-                // ---- 文件头 ----
-                if (p + FileHeaderBaseSize > head.Length || head[p + 2] != FileHeadType)
-                {
-                    return null;
-                }
-
-                ushort fileFlags = ReadUInt16(head, p + 3);
-                ushort fileSize = ReadUInt16(head, p + 5);
-                if (fileSize < FileHeaderBaseSize || p + fileSize > head.Length)
-                {
-                    return null;
-                }
-
-                if ((fileFlags & (LhdSplitBefore | LhdSplitAfter | LhdLarge)) != 0
-                    || (fileFlags & LhdPassword) == 0
-                    || (fileFlags & LhdSalt) == 0)
-                {
-                    return null;
-                }
-
-                uint packSize = ReadUInt32(head, p + 7);
-                uint unpackSize = ReadUInt32(head, p + 11);
-                byte unpackVersion = head[p + 24];
-                byte method = head[p + 25];
-                ushort nameSize = ReadUInt16(head, p + 26);
-
-                if (method != MethodStored || unpackVersion < 29 || unpackSize == 0)
+                // 存储模式（method 0x30）下密文就是明文（CBC 补零），才能只解密首块就判错
+                if (file.IsDirectory
+                    || file.IsSplit
+                    || file.HasLargeSize
+                    || !file.IsEncrypted
+                    || file.Salt.Length != Rar4KeyDerivation.SaltSize
+                    || file.Method != Rar4HeaderReader.MethodStored
+                    || file.UnpackVersion < Rar4HeaderReader.MinUnpackVersionForUtf16
+                    || file.UnpackSize == 0)
                 {
                     return null;
                 }
 
                 // 存储模式 + CBC 补零：密文长度必须正好是明文补到 16 的倍数
-                ulong expectedPackedSize = ((ulong)unpackSize + BlockSize - 1) / BlockSize * BlockSize;
-                if (packSize != expectedPackedSize)
+                ulong expectedPackedSize = ((ulong)file.UnpackSize + BlockSize - 1) / BlockSize * BlockSize;
+                if (file.PackSize != expectedPackedSize)
                 {
                     return null;
                 }
 
-                int nameOffset = p + FileHeaderBaseSize;
-                if (nameOffset + nameSize > head.Length)
-                {
-                    return null;
-                }
-
-                // 文件名可能是 LHD_UNICODE 编码，但扩展名部分总是 ASCII，按 Latin1 读取即可
-                string fileName = Encoding.Latin1.GetString(head, nameOffset, nameSize);
-                ContentSignature? signature = ContentSignature.ForFileName(fileName);
+                // 扩展名推断签名：未知容器类型时无从判断解密结果，放弃快速判错
+                ContentSignature? signature = ContentSignature.ForFileName(file.Name);
                 if (signature is null)
                 {
                     return null;
                 }
 
-                // 盐紧跟在文件名之后，必须落在头部范围内
-                int saltOffset = nameOffset + nameSize;
-                if (saltOffset + Rar4KeyDerivation.SaltSize > p + fileSize)
+                if (file.DataOffset + BlockSize > stream.Length)
                 {
                     return null;
                 }
 
-                long dataOffset = p + fileSize;
-                if (dataOffset + BlockSize > fileLength)
-                {
-                    return null;
-                }
-
-                byte[] salt = head.AsSpan(saltOffset, Rar4KeyDerivation.SaltSize).ToArray();
                 byte[] cipherFirstBlock = new byte[BlockSize];
-                _ = stream.Seek(dataOffset, SeekOrigin.Begin);
+                stream.Position = file.DataOffset;
                 stream.ReadExactly(cipherFirstBlock);
 
-                return new Rar4StoreProbe(fileName, salt, cipherFirstBlock, signature);
+                return new Rar4StoreProbe(file.Name, file.Salt, cipherFirstBlock, signature);
             }
             catch (Exception)
             {
@@ -264,11 +186,5 @@ namespace ArchivePasswordTestTool
             aes.Padding = PaddingMode.None;
             return aes;
         }
-
-        private static ushort ReadUInt16(byte[] buffer, int offset) =>
-            BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(offset));
-
-        private static uint ReadUInt32(byte[] buffer, int offset) =>
-            BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(offset));
     }
 }
