@@ -193,11 +193,11 @@ ArchivePasswordTestTool.exe -D dict.txt -F movie.mp4 -SeparateArchive
 ```text
 dotnet build -c Release
 
-# Native AOT + UPX（约 4.2 MB）—— **对外发布用的就是这个**
+# Native AOT + UPX（约 4.6 MB）—— **对外发布用的就是这个**
 dotnet publish ArchivePasswordTestTool\ArchivePasswordTestTool.csproj -c Release `
   -p:PublishProfile=Properties\PublishProfiles\win-x64-aot.pubxml
 
-# 单文件 + 裁剪（约 13.3 MB，兼容形态，CI 仍会构建验证）
+# 单文件 + 裁剪（约 13.5 MB，兼容形态，CI 仍会构建验证）
 dotnet publish ArchivePasswordTestTool\ArchivePasswordTestTool.csproj -c Release `
   -p:PublishProfile=Properties\PublishProfiles\win-x64.pubxml
 ```
@@ -218,7 +218,7 @@ AOT 需装有 MSVC 链接器（Visual Studio「使用 C++ 的桌面开发」）�
 让「拿不到 dll」变成构建失败，而不是静默产出不自包含的包。
 
 **UPX 默认开启**：把 UPX 发行包里的 `upx.exe` 放到 `tools\upx\` 即可（或用 `-p:UpxPath=...`），
-之后每次 AOT 发布都会自动压缩；没放则打警告并跳过（产物约 11.3 MB 未压缩）。
+之后每次 AOT 发布都会自动压缩；没放则打警告并跳过（产物约 11.9 MB 未压缩）。
 `-p:EnableUpx=false` 可显式关闭。
 
 **程序图标需要 resvg**：`build\AppIcon.svg` 由 [resvg](https://github.com/linebender/resvg)
