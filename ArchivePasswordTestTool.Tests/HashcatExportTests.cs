@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using ArchivePasswordTestTool.Hashcat;
@@ -23,72 +26,207 @@ public sealed class HashcatExportTests(TestDataFixture fx, ITestOutputHelper out
     /// <summary>7z 导出串按 <c>$</c> 拆分后的字段数（含签名前的空串，以及末尾的 coder 属性）</summary>
     private const int SevenZipFieldCount = 14;
 
+    /// <summary>
+    /// 7z 导出串必须与归档本身逐字段一致，且串里的物料能真的解开这段密文。
+    /// <para>
+    /// <b>为什么这里没有写死的常量。</b>样本由 <see cref="TestDataFixture"/> 在测试前用 <c>7z a</c> 现生成，
+    /// 而 7-Zip 为每个归档随机生成 AES 盐与 IV——同一份载荷连跑两次得到的归档字节不同。
+    /// 于是「把某次生成的 IV/CRC/密文 SHA-256 写进断言」这件事只在生成样本的那台机器上成立，
+    /// 全新 checkout 必然失败（实测本地绿、CI 红）。判据必须从<b>当前这份归档</b>推导出来。
+    /// </para>
+    /// <para>
+    /// 推导来源分三层，各自独立：
+    /// <list type="number">
+    /// <item><b>7-Zip 自己</b>（<c>7z l -slt</c>）：给出 CRC、打包大小、解包大小与压缩方法字符串，
+    /// 于是 <c>kdf 次数</c>（<c>7zAES:19</c>）与 <c>coder 属性</c>（由 <c>LZMA2:16</c> 换算）有了外部基准。</item>
+    /// <item><b>7z 的物理布局</b>：单 folder 归档的打包流紧跟在 32 字节签名头之后，
+    /// 所以密文必须与文件里那段字节逐字节相同——偏移算错一位这条就挂。</item>
+    /// <item><b>AES 本身</b>：用串里给出的（kdf 次数, 盐, IV）派生密钥解密密文，
+    /// 尾部补齐区必须全零；<c>-mhe</c> 的解密结果还必须以 <c>0x17</c>（kEncryptedHeader）开头。
+    /// 这三者任何一个错，解密结果就是噪声。</item>
+    /// </list>
+    /// <c>$7z$</c> 字段语义与 7z2hashcat 2.0 的对应关系见类注释；整串能被真 hashcat 破出密码的标定
+    /// 在 <see cref="HashcatCalibrationTests.SevenZipHashIsCrackedByRealHashcat"/>。
+    /// </para>
+    /// </summary>
     [Theory]
-    // 普通单文件 7z（LZMA2）
-    [InlineData("Secret.7z", "2", "44487a70d5c8e08248332ec90935578c", 2612501852u, 51216, 51207, "51200", "08",
-        "45ac83a2ff79541e724274c1301887f98cf2248253c7bb0995480afe8704117c")]
-    // -mhe（加密文件名）：导出的是加密头流本身，类型退化成 Copy
-    [InlineData("SecretHeader.7z", "0", "b4510e3b6a9b70825035ae7f18356213", 1948600843u, 144, 130, null, null,
-        "95ec18fd471ca2262e2db98ca779707c26dd663f1db86806ba21a374c610d4dc")]
-    // SFX：签名偏移非 0，打包流位置必须按实际偏移换算
-    [InlineData("SecretSfx.exe", "2", "3f7d34fd30836989f59532a8718dbe6a", 2612501852u, 51216, 51207, "51200", "08",
-        "2a02a144f3f76a00a89643a09ffa46693693f6dcedd05df7093f66587c353a4b")]
-    // SFX + -mhe
-    [InlineData("SecretSfxHeader.exe", "0", "b7143522e6c1a43f2fc3eec2b89b7bf6", 907769913u, 144, 130, null, null,
-        "a685d0e91861d632b0013e22c7cae02ea174904d07af7dff0d47fd8b1f3f59f4")]
-    public void SevenZipExportMatchesSevenZip2Hashcat(
-        string fileName,
-        string expectedType,
-        string expectedIv,
-        uint expectedCrc,
-        int expectedPackedLength,
-        int expectedDecryptedLength,
-        string? expectedCrcLength,
-        string? expectedCoderAttributes,
-        string expectedCipherSha256)
+    // 数据加密：7z l -slt 能列出文件行，三个数值字段都有外部基准
+    [InlineData("Secret.7z", "2", true)]
+    [InlineData("SecretSfx.exe", "2", true)]
+    // -mhe：导出的是加密头流本身，清单里的文件行不是这条流，只有布局与 AES 两层可验
+    [InlineData("SecretHeader.7z", "0", false)]
+    [InlineData("SecretSfxHeader.exe", "0", false)]
+    public void SevenZipExportIsVerifiableAgainstArchive(string fileName, string expectedType, bool listedBySevenZip)
     {
         string path = fx.Archive(fileName);
+        var (_, signatureOffset) = ArchiveFormatDetector.DetectArchiveFormat(path);
 
         HashcatExport export = HashcatExporter.TryExport([path], CreateInfo(path, SevenZipGuids.CLSID_CFormat7z));
 
         Assert.True(export.IsSupported, export.Detail);
         Assert.Equal(HashcatMode.SevenZip, export.Mode);
 
-        string hashLine = Assert.IsType<string>(export.HashLine);
-        string[] fields = hashLine.Split('$');
+        string[] fields = Assert.IsType<string>(export.HashLine).Split('$');
 
-        // 类型 0（Copy）不写末尾的「CRC 覆盖长度 / coder 属性」两段，所以只有 12 个字段
+        // 类型 0（Copy）不写末尾的「CRC 覆盖长度 / coder 属性」两段
         Assert.Equal(expectedType == "0" ? 12 : SevenZipFieldCount, fields.Length);
         Assert.Equal(string.Empty, fields[0]);
         Assert.Equal("7z", fields[1]);
-
         Assert.Equal(expectedType, fields[2]);
-        Assert.Equal("19", fields[3]);                               // 2^19 次 KDF
-        Assert.Equal("0", fields[4]);                                // 这四份样本都没有盐
+
+        // 7-Zip CLI 建 7z 时不写独立盐（盐在 AES 属性里、长度为 0），IV 固定 16 字节
+        Assert.Equal("0", fields[4]);
         Assert.Equal(string.Empty, fields[5]);
         Assert.Equal("16", fields[6]);
-        Assert.Equal(expectedIv, fields[7]);
-        Assert.Equal(expectedCrc.ToString(), fields[8]);
-        Assert.Equal(expectedPackedLength.ToString(), fields[9]);
-        Assert.Equal(expectedDecryptedLength.ToString(), fields[10]);
 
+        int numCyclesPower = int.Parse(fields[3], CultureInfo.InvariantCulture);
+        byte[] iv = Convert.FromHexString(fields[7]);
+        uint crc = uint.Parse(fields[8], CultureInfo.InvariantCulture);
+        int packedLength = int.Parse(fields[9], CultureInfo.InvariantCulture);
+        int decryptedLength = int.Parse(fields[10], CultureInfo.InvariantCulture);
         byte[] cipher = Convert.FromHexString(fields[11]);
-        Assert.Equal(expectedPackedLength, cipher.Length);
-        Assert.Equal(expectedCipherSha256, Convert.ToHexStringLower(SHA256.HashData(cipher)));
 
-        // 类型 0（Copy）不写后面两段；其余类型必须有
-        if (expectedType != "0")
+        Assert.Equal(16, iv.Length);
+        Assert.Equal(packedLength, cipher.Length);
+        Assert.Equal(0, packedLength % 16);                       // AES-CBC 密文必然是块长的整数倍
+        Assert.InRange(packedLength - decryptedLength, 0, 15);    // 差值是 CBC 补齐，不会到一个整块
+
+        // 第二层：密文必须是归档里真实存在的一段字节，位置按 7z 的物理布局独立推导
+        byte[] archive = File.ReadAllBytes(path);
+
+        // 7z 签名头（32 字节）里 offset 12 是 NextHeaderOffset（UInt64LE）
+        ulong nextHeaderOffset = BinaryPrimitives.ReadUInt64LittleEndian(archive.AsSpan((int)signatureOffset + 12));
+
+        // 数据加密：单 folder 的打包流紧跟在签名头之后。
+        // -mhe：加密头流是一条「头部打包流」，紧贴在头部本体之前结束，而 NextHeaderOffset 指的正是头部本体
+        int cipherOffset = listedBySevenZip
+            ? (int)signatureOffset + 32
+            : (int)signatureOffset + 32 + (int)nextHeaderOffset - packedLength;
+
+        Assert.InRange(cipherOffset, 0, archive.Length - packedLength);
+        Assert.Equal(cipher, archive[cipherOffset..][..packedLength]);
+
+        // 第三层：用串里的物料解开这段密文
+        byte[] key = new byte[SevenZipAesKeyDerivation.KeySize];
+        SevenZipAesKeyDerivation.DeriveKey(
+            [], Encoding.Unicode.GetBytes(TestDataFixture.CorrectPassword), numCyclesPower, key);
+
+        using (var aes = Aes.Create())
         {
-            Assert.Equal(expectedCrcLength, fields[12]);
-            Assert.Equal(expectedCoderAttributes, fields[13]);
-        }
-        else
-        {
-            // 越界访问会直接抛异常，这里显式断言「确实没有这两段」
-            Assert.Equal(12, fields.Length);
+            aes.Key = key;
+            aes.IV = iv;
+            aes.Mode = CipherMode.CBC;
+            aes.Padding = PaddingMode.None;
+
+            using var decryptor = aes.CreateDecryptor();
+            byte[] plain = decryptor.TransformFinalBlock(cipher, 0, cipher.Length);
+
+            Assert.Equal(packedLength, plain.Length);
+            Assert.All(plain[decryptedLength..], b => Assert.Equal(0, b));
+
+            if (expectedType == "0")
+            {
+                // 解密结果必须是一个 7z 头：kHeader(0x01)，或头部被压缩时的 kEncodedHeader(0x17)。
+                // IV 错一个字节这里就是随机值，配合上面的补齐区全零断言，误判概率约为 2^-110
+                Assert.True(
+                    plain[0] is 0x01 or 0x17,
+                    $"加密头流解密后应以 0x01 或 0x17 开头，实际 0x{plain[0]:x2}");
+
+                // 类型 0 的 CRC 覆盖整条解密后的流（不含 CBC 补齐）
+                Assert.Equal(ZipCryptoCipher.ComputeCrc32(plain[..decryptedLength]), crc);
+            }
         }
 
-        output.WriteLine($"{fileName}: cipher={cipher.Length}B crc={fields[8]} fields={fields.Length}");
+        // 第一层：与 7-Zip 自己的清单对齐
+        if (listedBySevenZip)
+        {
+            SevenZipListing listing = ReadSevenZipListing(path, TestDataFixture.CorrectPassword);
+
+            Assert.Equal(listing.KdfPower, numCyclesPower);
+            Assert.Equal(listing.Crc, crc);
+            Assert.Equal(listing.PackedSize, packedLength);
+            Assert.Equal(listing.UnpackedSize.ToString(CultureInfo.InvariantCulture), fields[12]);
+            Assert.Equal(listing.ExpectedLzma2Property, fields[13]);
+        }
+
+        output.WriteLine($"{fileName}: type={fields[2]} crc={crc} packed={packedLength} decrypted={decryptedLength}");
+    }
+
+    /// <summary>7-Zip 清单里与导出串对应的那几项</summary>
+    private sealed record SevenZipListing(uint Crc, int PackedSize, int UnpackedSize, int KdfPower, string ExpectedLzma2Property);
+
+    /// <summary>
+    /// 读 <c>7z l -slt</c> 的文件行。需要密码是因为 <c>-mhe</c> 归档不给密码连清单都列不出来
+    /// （这几条用例只用它读非头加密的归档）。
+    /// </summary>
+    private SevenZipListing ReadSevenZipListing(string archivePath, string password)
+    {
+        var startInfo = new ProcessStartInfo(fx.SevenZipExe)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+        };
+
+        foreach (string argument in new[] { "l", "-slt", "-p" + password, archivePath })
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("无法启动 7z.exe");
+
+        string stdout = process.StandardOutput.ReadToEnd();
+        string stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit(60_000);
+
+        Assert.True(process.ExitCode == 0, $"7z l 失败（exit={process.ExitCode}）：{stdout}{stderr}");
+
+        // 清单前半段是归档级信息，文件行在 ---------- 之后
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool insideEntry = false;
+
+        foreach (string line in stdout.Split('\n'))
+        {
+            string trimmed = line.TrimEnd('\r');
+
+            if (trimmed.StartsWith("----------", StringComparison.Ordinal))
+            {
+                insideEntry = true;
+                continue;
+            }
+
+            if (!insideEntry)
+            {
+                continue;
+            }
+
+            int separator = trimmed.IndexOf(" = ", StringComparison.Ordinal);
+            if (separator > 0)
+            {
+                values[trimmed[..separator]] = trimmed[(separator + 3)..];
+            }
+        }
+
+        string method = values["Method"];
+
+        // 形如 "LZMA2:16 7zAES:19"：前者是字典大小 log2，后者是 KDF 次方
+        int dictLog2 = int.Parse(method.Split(' ')[0].Split(':')[1], CultureInfo.InvariantCulture);
+        int kdfPower = int.Parse(method.Split("7zAES:")[1].Split(' ')[0], CultureInfo.InvariantCulture);
+
+        // LZMA2 的属性字节就是字典大小编码：dicSize = (2 | (p & 1)) << (p / 2 + 11)，偶数 p 时 log2 = p/2 + 12
+        int lzma2Property = 2 * (dictLog2 - 12);
+
+        Assert.InRange(lzma2Property, 0, 40);
+
+        return new SevenZipListing(
+            uint.Parse(values["CRC"], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+            int.Parse(values["Packed Size"], CultureInfo.InvariantCulture),
+            int.Parse(values["Size"], CultureInfo.InvariantCulture),
+            kdfPower,
+            lzma2Property.ToString("x2", CultureInfo.InvariantCulture));
     }
 
     /// <summary>-mhe 的归档应该被标记成「规范化过」，否则用户会以为拿到的是整包数据流的 hash</summary>

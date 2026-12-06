@@ -1,5 +1,6 @@
 using System.Text;
 using ArchivePasswordTestTool.Hashcat;
+using ArchivePasswordTestTool.Tests.Infrastructure;
 
 namespace ArchivePasswordTestTool.Tests;
 
@@ -8,16 +9,19 @@ namespace ArchivePasswordTestTool.Tests;
 /// <para>
 /// 这里只锁「串的形状」与「模式选择」，不依赖 hashcat：字段错一位时 hashcat 不会报错，
 /// 只会跑完字典说没找到，因此能离线检查的部分必须全部离线检查。
-/// 真 hashcat 能破解的标定见 <c>docs/HASHCAT-BACKEND.md</c> 的手动命令。
+/// 真 hashcat 能破解的标定见 <see cref="HashcatCalibrationTests"/>。
+/// </para>
+/// <para>
+/// 必须归入 <see cref="TestDataCollection"/>：样本是测试前现生成的，不声明依赖就会
+/// 在全新 checkout 上抢在生成之前去读（实测拿不到文件，而且失败会被格式检测缓存记住）。
 /// </para>
 /// </summary>
-public sealed class ZipHashExportTests
+[Collection(TestDataCollection.Name)]
+public sealed class ZipHashExportTests(TestDataFixture fx)
 {
-    private static string Sample(string name) => Path.Combine(TestPaths.RepoRoot, "TestData", name);
-
-    private static HashcatExport Export(string archiveName)
+    private HashcatExport Export(string archiveName)
     {
-        string path = Sample(archiveName);
+        string path = fx.Archive(archiveName);
 
         // 归档信息由测试自己拼装：导出器只依赖「格式 + 起始偏移 + 是否加密」，
         // 不需要为此打开 7z.dll，测试因此不依赖原生环境

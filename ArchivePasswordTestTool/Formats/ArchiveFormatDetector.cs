@@ -73,38 +73,54 @@ namespace ArchivePasswordTestTool
         /// <returns>格式 GUID 与签名偏移；无法识别时 Format 为 Guid.Empty</returns>
         public static (Guid Format, long Offset) DetectArchiveFormat(string filePath)
         {
-            return FormatDetectionCache.GetOrAdd(Path.GetFullPath(filePath), static path =>
+            string fullPath = Path.GetFullPath(filePath);
+
+            if (FormatDetectionCache.TryGetValue(fullPath, out (Guid Format, long Offset) cached))
             {
-                try
-                {
-                    using var fileStream = File.OpenRead(path);
-                    long fileLength = fileStream.Length;
-                    if (fileLength < 4)
-                    {
-                        return (Guid.Empty, 0);
-                    }
+                return cached;
+            }
 
-                    // 最长签名 8 字节（RAR5），头部只需读一次
-                    Span<byte> head = stackalloc byte[8];
-                    int headLength = (int)Math.Min(fileLength, head.Length);
-                    Span<byte> headBytes = head[..headLength];
-                    fileStream.ReadExactly(headBytes);
+            (Guid Format, long Offset) detected;
+            try
+            {
+                detected = DetectCore(fullPath);
+            }
+            catch (Exception)
+            {
+                // IO 失败不是「格式未知」这个事实：文件不存在、被独占、网络盘抖动都会走到这里。
+                // 这类结果绝不写缓存——否则一次瞬时失败会让该路径在进程内永久被判成「未识别」，
+                // 后续拿到的是「上次没能读」而不是「真的不是压缩包」。
+                return (Guid.Empty, 0);
+            }
 
-                    // 快路径：签名就在开头，绝大多数文件在此返回，不产生额外 IO
-                    var fromHead = DetectFromHead(headBytes);
-                    if (fromHead.Format != Guid.Empty)
-                    {
-                        return fromHead;
-                    }
+            return FormatDetectionCache.GetOrAdd(fullPath, detected);
+        }
 
-                    // 慢路径：签名可能在任意位置
-                    return DetectByScanning(fileStream, fileLength);
-                }
-                catch (Exception)
-                {
-                    return (Guid.Empty, 0);
-                }
-            });
+        /// <summary>真正的检测动作：读头部，必要时扫描签名。异常由调用方决定是否记为结论</summary>
+        private static (Guid Format, long Offset) DetectCore(string path)
+        {
+            using var fileStream = File.OpenRead(path);
+            long fileLength = fileStream.Length;
+            if (fileLength < 4)
+            {
+                return (Guid.Empty, 0);
+            }
+
+            // 最长签名 8 字节（RAR5），头部只需读一次
+            Span<byte> head = stackalloc byte[8];
+            int headLength = (int)Math.Min(fileLength, head.Length);
+            Span<byte> headBytes = head[..headLength];
+            fileStream.ReadExactly(headBytes);
+
+            // 快路径：签名就在开头，绝大多数文件在此返回，不产生额外 IO
+            var fromHead = DetectFromHead(headBytes);
+            if (fromHead.Format != Guid.Empty)
+            {
+                return fromHead;
+            }
+
+            // 慢路径：签名可能在任意位置
+            return DetectByScanning(fileStream, fileLength);
         }
 
         /// <summary>按文件头签名识别格式（普通压缩包，签名偏移恒为 0）。</summary>

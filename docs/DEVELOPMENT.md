@@ -1123,6 +1123,8 @@ dotnet test ArchivePasswordTestTool.Tests\ArchivePasswordTestTool.Tests.csproj
 - xUnit 2.9.2 + VSTest adapter，net10.0
 - 样本夹具 `TestDataFixture` 幂等生成 `TestData/`（不入库）：唯一外部依赖是 7-Zip CLI。
   RAR 系样本（RAR4 + RAR5）由纯托管写入器合成，**不需要 WinRAR**（见「合成 RAR 归档」）
+- **凡是读 `TestData/` 的测试类都必须归入 `TestDataCollection`**（构造注入 `TestDataFixture`）。不是洁癖：夹具在第一个用例运行时才生成样本，没声明依赖的类会与生成过程并行，在全新 checkout 上抢在文件存在之前去读。本地测不出来——开发机上的 `TestData/` 早就生成好了。
+- **缓存不能记住失败**。`ArchiveFormatDetector` 按路径缓存检测结果，早先连「IO 异常」也一起缓存（`catch → Guid.Empty`），于是「文件暂时读不到」被永久记成「这不是压缩包」。一次瞬时失败会污染整个进程，也会让并行测试互相踩。现在只有真正跑完检测（包括「确实没有签名」这个结论）才入缓存。
 - 覆盖范围：格式识别（含 SFX 签名偏移）、分卷收集规则、字典消费语义（含并发出队）、
   多进程协议与批大小调度、在线服务交互（内置 fake HTTP server）、多语言资源一致性、
   源码编码与 CET 位、以及针对真实 exe 的端到端矩阵
@@ -1207,7 +1209,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 - 交互默认 N，且只给已知的两个事实（显卡名 / 下载与占用）；**不估算也不展示任何耗时**。`-UseHashcat` 跳过自动判定（导出不支持时会明说原因），`-NoHashcat` 禁用；自动建议路径下重定向既不问也不下载，而显式 `-UseHashcat` 本身没有询问环节，重定向也会照做。
 - 进度：慢哈希 + 整词表时 hashcat 只在整轮结束时才报进度（实测 20 万条全程 `[0, 200000]`），所以进度条保持不确定态、描述里显示 hashcat 报的实时速度，不显示百分比。`APTT_HASHCAT_STATUS_LOG=<文件>` 可把每条状态 JSON 追写下来排查。
 - 命中后**必须用 7-Zip 复核**（`ArchiveContext.TestPassword`），复核不过则回退本方案；hashcat 穷尽则直接出结论——它做的是完整验证，结果面板不带「签名筛选」的保留说明。任何失败都回退，不中断测密。
-- 导出正确性只能靠外部权威验证：`HashcatExportTests` 与 `7z2hashcat 2.0` 逐字段对齐；`HashcatCalibrationTests` 用**真 hashcat** 跑字典，受 `APTT_HASHCAT` 门控（CI 没有 hashcat）：
+- 导出正确性只能靠外部权威验证，分两层。`HashcatExportTests` 不加 `APTT_HASHCAT` 就能跑，但它**不能写死常量**：样本是测试前用 `7z a` 现生成的，而 7-Zip 为每个归档随机生成 AES 盐与 IV，同一份载荷连跑两次字节都不同，写死的 IV/CRC/密文哈希只在生成样本那台机器上成立（实测本地绿、CI 红）。现在的判据全部从**当前这份归档**推导：`7z l -slt` 提供 CRC / 打包大小 / 解包大小 / `LZMA2:16 7zAES:19` 方法串；32 字节签名头里的 `NextHeaderOffset` 定位打包流；再用串里的（kdf 次数, 盐, IV）真解一次密文，补齐区必须全零、`-mhe` 的解密结果必须以 `0x01`/`0x17` 开头。`HashcatCalibrationTests` 才是终审：用**真 hashcat** 跑字典，受 `APTT_HASHCAT` 门控（CI 没有 hashcat）：
 
 ```powershell
 $env:APTT_HASHCAT = 'C:\path\to\hashcat.exe'
