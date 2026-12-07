@@ -1289,17 +1289,6 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
-        ///   查找类似 hashcat finished all candidates without a match 的本地化字符串。
-        /// </summary>
-        public static string HashcatExhausted
-        {
-            get
-            {
-                return EmbeddedResourceManager.GetString("HashcatExhausted", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   查找类似 hashcat could not finish 的本地化字符串。
         /// </summary>
         public static string HashcatFailedFallback
@@ -1307,17 +1296,6 @@ namespace ArchivePasswordTestTool.Properties
             get
             {
                 return EmbeddedResourceManager.GetString("HashcatFailedFallback", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   查找类似 hashcat input was normalized 的本地化字符串。
-        /// </summary>
-        public static string HashcatNormalized
-        {
-            get
-            {
-                return EmbeddedResourceManager.GetString("HashcatNormalized", resourceCulture);
             }
         }
 

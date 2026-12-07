@@ -107,14 +107,18 @@ namespace ArchivePasswordTestTool
         /// <para>
         /// <paramref name="archiveHash"/> 为 null 表示哈希尚未按需计算（离线且不需要写结果文件时），此时整行省略。
         /// </para>
+        /// <para>
+        /// 并行度**不在这里**：它是本次跑多宽的运行参数，不是「测的是哪个包」的属性。
+        /// 放在面板里等于在开跑前就把一个只对本次运行成立的数字固定下来，
+        /// 而用户真正会去看它的时刻是盯着进度条的时候。现由 <see cref="ParallelismColumn"/> 显示。
+        /// </para>
         /// </summary>
         public static void WriteArchiveInfo(
             ArchiveInfo info,
             string archivePath,
             string? archiveHash,
             string dictionaryPath,
-            long passwordCount,
-            int parallelism)
+            long passwordCount)
         {
             var grid = new Grid();
             _ = grid.AddColumn();
@@ -181,7 +185,6 @@ namespace ArchivePasswordTestTool
 
             AddRow(grid, Resources.InfoDictionary, dictionaryPath);
             AddRow(grid, Resources.InfoPasswords, passwordCount.ToString());
-            AddRow(grid, Resources.InfoParallelism, parallelism.ToString());
 
             var panel = new Panel(grid)
                 .Header($"[bold cyan]{Escape(Resources.InfoTitle)}[/]")

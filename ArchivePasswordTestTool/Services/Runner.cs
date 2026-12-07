@@ -205,7 +205,7 @@ namespace ArchivePasswordTestTool
                     ? PasswordProbeFactory.TryCreate(archivePath, archiveInfo)
                     : null;
 
-                var (Mode, WorkerCount, ThreadParallelism, DisplayParallelism) = planner.Plan(
+                var (Mode, WorkerCount, ThreadParallelism) = planner.Plan(
                     options.SevenZipDllPath, archiveInfo, archivePath, dictionaryCount,
                     skipContextPool: fastProbe is not null);
 
@@ -218,8 +218,7 @@ namespace ArchivePasswordTestTool
                     archivePath,
                     hashComputed ? archiveHash : null,
                     dictionaryPath,
-                    dictionaryCount,
-                    fastProbe is null ? DisplayParallelism : fastParallelism);
+                    dictionaryCount);
 
                 // 在跑本方案之前给一次改用 hashcat 的机会：只有「可导出 + 有显卡」时才会
                 // 打扰用户（详见 HashcatAdvisor）。返回 true 表示已有结论，不再跑本方案。
@@ -467,7 +466,7 @@ namespace ArchivePasswordTestTool
         {
             stopwatch.Restart();
 
-            CreateProgress(showRate: true)
+            CreateProgress(showRate: true, parallelism: parallelism)
                 .Start(ctx =>
                 {
                     var testProgressBar = ctx.AddTask(Resources.TestingPasswordProgress, maxValue: dictionaryCount);
@@ -601,7 +600,7 @@ namespace ArchivePasswordTestTool
                 dictionaryPath, onlinePassword: onlinePassword);
 
             // 快筛路径跳过了上下文池预建（skipContextPool），复核要用它
-            var (Mode, WorkerCount, ThreadParallelism, _) = planner.Plan(
+            var (Mode, WorkerCount, ThreadParallelism) = planner.Plan(
                 options.SevenZipDllPath, archiveInfo, archivePath, fallbackDictionary.Count);
 
             // 计数与耗时归零：把两个阶段的数字混在一起会让「速度」失去意义，
@@ -708,12 +707,6 @@ namespace ArchivePasswordTestTool
 
             Hashcat.HashcatSessionResult session = RunHashcatSession(options, archiveInfo, volumePaths);
 
-            // 规范化是「我们替用户做的取舍」，必须说清楚，否则他会以为拿到的是整个归档的结果
-            foreach (string note in session.Notes)
-            {
-                Ui.WriteMuted(string.Format(Resources.HashcatNormalized, note));
-            }
-
             switch (session.Attempt)
             {
                 case Hashcat.HashcatAttempt.Cracked:
@@ -732,12 +725,12 @@ namespace ArchivePasswordTestTool
 
                 case Hashcat.HashcatAttempt.Exhausted:
                     // hashcat 是完整验证（KDF + 校验值），它的「没找到」就是终局，
-                    // 不像签字筛选那样只代表「签名不符」
+                    // 不像签名筛选那样只代表「签名不符」。
+                    // 候选数与耗时由结果面板给出，这里不再复述同一句结论：
+                    // 面板就是结论的格式载体，在上面重复一遍只会把有用信息挤开
                     testedCount = session.PasswordCount;
                     signatureFiltered = false;
                     stopwatch.Stop();
-                    Ui.WriteWarning(string.Format(
-                        Resources.HashcatExhausted, session.PasswordCount.ToString("N0")));
                     return true;
 
                 case Hashcat.HashcatAttempt.Unavailable:
@@ -836,7 +829,7 @@ namespace ArchivePasswordTestTool
         {
             stopwatch.Restart();
 
-            CreateProgress(showRate: true)
+            CreateProgress(showRate: true, parallelism: workerCount)
                 .Start(ctx =>
                 {
                     var testProgressBar = ctx.AddTask(Resources.TestingPasswordProgress, maxValue: dictionaryCount);
@@ -878,7 +871,7 @@ namespace ArchivePasswordTestTool
 
             stopwatch.Restart();
 
-            CreateProgress(showRate: true)
+            CreateProgress(showRate: true, parallelism: parallelism)
                 .Start(ctx =>
                 {
                     var testProgressBar = ctx.AddTask(Resources.TestingPasswordProgress, maxValue: dictionaryCount);
@@ -952,9 +945,14 @@ namespace ArchivePasswordTestTool
         /// <paramref name="showPercentage" /> 为 <see langword="false"/> 时不给百分比列：hashcat 的整词表攻击
         /// 全程只能给出 0%，而百分比列不看不确定态，会老实显示「0%」——那会让人以为它没开始。
         /// </para>
+        /// <para>
+        /// <paramref name="parallelism"/> 大于 0 时加一列「并行度 N」：它是本次跑多宽的运行参数，
+        /// 所以属于进度条而不属于开跑前的信息面板。hashcat 后端不传——那时并行度由显卡决定，
+        /// 跟本进程开几个线程无关，印出来只会误导。
+        /// </para>
         /// 重定向/非终端环境下 Spectre 自动退化，测试安全。
         /// </summary>
-        private static Progress CreateProgress(bool showRate = false, bool showPercentage = true)
+        private static Progress CreateProgress(bool showRate = false, bool showPercentage = true, int parallelism = 0)
         {
             List<ProgressColumn> columns =
             [
@@ -970,6 +968,11 @@ namespace ArchivePasswordTestTool
             if (showRate)
             {
                 columns.Add(new RateColumn());
+            }
+
+            if (parallelism > 0)
+            {
+                columns.Add(new ParallelismColumn(parallelism));
             }
 
             columns.Add(new ElapsedTimeColumn());

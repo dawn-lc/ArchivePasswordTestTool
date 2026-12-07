@@ -40,7 +40,6 @@ public sealed class HashcatDictionaryTests : IDisposable
         Assert.True(result.Rewritten);
         Assert.Equal(passwords.Length, result.PasswordCount);
         Assert.Equal(HashcatDictionaryFile.Utf8EncodingName, result.EncodingFrom);
-        Assert.Contains(result.Notes, note => note.Contains("UTF-8", StringComparison.Ordinal));
 
         // 关键断言：按 UTF-8 读回来必须与原文逐条相同
         Assert.Equal(passwords, File.ReadAllLines(result.Path, Encoding.UTF8));

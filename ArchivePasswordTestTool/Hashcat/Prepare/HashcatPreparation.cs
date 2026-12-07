@@ -16,9 +16,6 @@ namespace ArchivePasswordTestTool.Hashcat
 
         /// <summary>传给 <c>--encoding-from</c> 的值；恒为 <c>utf-8</c></summary>
         public string? EncodingFrom { get; init; }
-
-        /// <summary>为了能用 hashcat 而做过的调整（字典重写、归档规范化），调用方应如实转告用户</summary>
-        public required IReadOnlyList<string> Notes { get; init; }
     }
 
     /// <summary>
@@ -65,9 +62,6 @@ namespace ArchivePasswordTestTool.Hashcat
                 return HashcatExport.Unsupported(HashcatUnsupportedReason.NoVerifiableStream, "字典里没有任何可用密码。");
             }
 
-            var notes = new List<string>(export.Normalizations);
-            notes.AddRange(dictionary.Notes);
-
             inputs = new HashcatInputs
             {
                 Mode = export.Mode,
@@ -79,7 +73,6 @@ namespace ArchivePasswordTestTool.Hashcat
                 DictionaryPath = Path.GetFullPath(dictionary.Path),
                 PasswordCount = dictionary.PasswordCount,
                 EncodingFrom = dictionary.EncodingFrom,
-                Notes = notes,
             };
 
             return export;

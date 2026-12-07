@@ -229,17 +229,19 @@ public sealed class HashcatExportTests(TestDataFixture fx, ITestOutputHelper out
             lzma2Property.ToString("x2", CultureInfo.InvariantCulture));
     }
 
-    /// <summary>-mhe 的归档应该被标记成「规范化过」，否则用户会以为拿到的是整包数据流的 hash</summary>
+    /// <summary>
+    /// <c>-mhe</c> 归档导出的是加密头流本身（类型 0 / Copy），
+    /// 且状态就是一个普通的可用导出——不再有单独的「规范化过」状态要向用户解释。
+    /// </summary>
     [Fact]
-    public void EncodedHeaderExportReportsNormalization()
+    public void EncodedHeaderExportIsSupported()
     {
         string path = fx.Archive("SecretHeader.7z");
 
         HashcatExport export = HashcatExporter.TryExport([path], CreateInfo(path, SevenZipGuids.CLSID_CFormat7z));
 
         Assert.True(export.IsSupported, export.Detail);
-        Assert.Equal(HashcatExportStatus.Normalized, export.Status);
-        Assert.Contains(export.Normalizations, note => note.Contains("-mhe", StringComparison.Ordinal));
+        Assert.Equal(HashcatExportStatus.Supported, export.Status);
     }
 
     /// <summary>未加密的归档没有密码可找，必须明确拒绝而不是导出一份「跑不出结果」的 hash</summary>

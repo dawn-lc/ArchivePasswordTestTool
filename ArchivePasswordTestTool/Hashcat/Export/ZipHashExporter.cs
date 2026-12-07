@@ -160,7 +160,7 @@ namespace ArchivePasswordTestTool.Hashcat
 
             if (bestCrypto is not null)
             {
-                return ExportZipCrypto(stream, bestCrypto, entries.Count);
+                return ExportZipCrypto(stream, bestCrypto);
             }
 
             if (sawAe1)
@@ -206,7 +206,7 @@ namespace ArchivePasswordTestTool.Hashcat
         /// <summary>
         /// 传统 ZipCrypto：<c>$pkzip2$1*1*2*0*&lt;压缩后&gt;*&lt;原始&gt;*&lt;CRC&gt;*0*&lt;数据偏移&gt;*&lt;压缩方法&gt;*&lt;数据长&gt;*&lt;CRC 高 16 位&gt;*&lt;DOS 时间&gt;*&lt;密文 hex&gt;*$/pkzip2$</c>
         /// </summary>
-        private static HashcatExport ExportZipCrypto(Stream stream, ZipEntry entry, int entryCount)
+        private static HashcatExport ExportZipCrypto(Stream stream, ZipEntry entry)
         {
             byte[] cipher = new byte[(int)entry.PackedSize];
             if (!ReadAt(stream, entry.DataOffset, cipher))
@@ -237,20 +237,9 @@ namespace ArchivePasswordTestTool.Hashcat
             _ = builder.Append('*').Append(Convert.ToHexStringLower(cipher));
             _ = builder.Append("*$/pkzip2$");
 
-            var normalizations = new List<string>();
-
-            if (entryCount > 1)
-            {
-                normalizations.Add(
-                    string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"ZIP 含 {entryCount} 个条目，只导出了其中一个加密条目；它们验证的是同一个密码。"));
-            }
-
             return HashcatExport.Success(
                 compressionType == MethodDeflate ? HashcatMode.ZipCrypto : HashcatMode.ZipStored,
-                builder.ToString(),
-                normalizations);
+                builder.ToString());
         }
 
         /// <summary>

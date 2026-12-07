@@ -490,13 +490,7 @@
   <data name="HashcatVerificationFailed" xml:space="preserve">
     <value>hashcat сообщил о совпадении, но 7-Zip его отклонил; возврат к встроенному движку.</value>
   </data>
-  <data name="HashcatExhausted" xml:space="preserve">
-    <value>hashcat перебрал все кандидаты ({0}) без совпадений.</value>
-  </data>
   <data name="HashcatFailedFallback" xml:space="preserve">
     <value>hashcat не смог завершить работу ({0}); возврат к встроенному движку.</value>
-  </data>
-  <data name="HashcatNormalized" xml:space="preserve">
-    <value>Входные данные для hashcat нормализованы: {0}</value>
   </data>
 </root>

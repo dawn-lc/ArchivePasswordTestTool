@@ -127,9 +127,12 @@ public sealed class Rar4HashExportTests
         Assert.Equal(fields[7].Length, packSize * 2);
     }
 
-    /// <summary>多个加密条目时只导出一个，并必须明确告知用户</summary>
+    /// <summary>
+    /// 多个加密条目时只导出一个——仍然要能导出，且导出的必须是最小的那个
+    /// （hash 行长度与密文长度成正比；这里用大小差异可辨识的两个条目来锁这条规则）。
+    /// </summary>
     [Fact]
-    public void MultipleEntriesReportNormalization()
+    public void MultipleEntriesExportsSmallestOne()
     {
         using var sample = new TempArchive();
 
@@ -139,7 +142,9 @@ public sealed class Rar4HashExportTests
         HashcatExport export = Export(sample.Path);
 
         Assert.True(export.IsSupported, export.Detail);
-        Assert.Contains(export.Normalizations, static note => note.Contains("2 个", StringComparison.Ordinal));
+
+        string[] fields = Split(export.HashLine!);
+        Assert.Equal(32, int.Parse(fields[5], CultureInfo.InvariantCulture));
     }
 
     /// <summary>未加密的归档必须明确拒绝，而不是导出一个验证不了的空串</summary>

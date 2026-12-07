@@ -22,9 +22,6 @@ namespace ArchivePasswordTestTool.Hashcat
 
         /// <summary>是否另写了一分新文件（false 表示直接用了原文件）</summary>
         public required bool Rewritten { get; init; }
-
-        /// <summary>规范化做过的调整，用于如实告知用户</summary>
-        public required IReadOnlyList<string> Notes { get; init; }
     }
 
     /// <summary>
@@ -58,7 +55,6 @@ namespace ArchivePasswordTestTool.Hashcat
         {
             Encoding sourceEncoding = DictionaryEncoding.Detect(dictionaryPath);
 
-            var notes = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var ordered = new List<string>();
 
@@ -94,7 +90,6 @@ namespace ArchivePasswordTestTool.Hashcat
                     PasswordCount = ordered.Count,
                     EncodingFrom = Utf8EncodingName,
                     Rewritten = false,
-                    Notes = [],
                 };
             }
 
@@ -114,26 +109,6 @@ namespace ArchivePasswordTestTool.Hashcat
                 }
             }
 
-            if (!utf8)
-            {
-                notes.Add($"字典原本是 {sourceEncoding.WebName}（代码页 {sourceEncoding.CodePage}），已转成 UTF-8。");
-            }
-
-            if (HasUtf8Bom(dictionaryPath))
-            {
-                notes.Add("已去掉字典开头的 UTF-8 BOM（否则第一行密码会多出 3 个字节）。");
-            }
-
-            if (emptyLines > 0)
-            {
-                notes.Add($"丢弃了 {emptyLines} 个空行。");
-            }
-
-            if (duplicates > 0)
-            {
-                notes.Add($"去掉了 {duplicates} 个重复密码。");
-            }
-
             return new HashcatDictionaryResult
             {
                 Path = target,
@@ -141,7 +116,6 @@ namespace ArchivePasswordTestTool.Hashcat
                 PasswordCount = ordered.Count,
                 EncodingFrom = Utf8EncodingName,
                 Rewritten = true,
-                Notes = notes,
             };
         }
 

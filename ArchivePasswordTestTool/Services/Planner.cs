@@ -21,12 +21,16 @@ namespace ArchivePasswordTestTool
 
         /// <summary>
         /// 执行模式与并发配置。多进程仅对 7z 且字典足够大时启用（绕开 dll 内 KDF 全局锁）
+        /// <para>
+        /// 两个并行度各有用处，不能只返回一个：多进程下 <paramref name="WorkerCount"/> 才是用户看到的
+        /// 真正并行度（进度条上那个数），而 <paramref name="ThreadParallelism"/> 只在退回线程模式时用。
+        /// </para>
         /// </summary>
         /// <param name="skipContextPool">
         /// 调用方将要走快速判错路径时置 true：预建上下文池要为每个并行度打开一次归档，
         /// 而快速判错只在最后用一次上下文做确认，预建纯属浪费
         /// </param>
-        public (ExecutionMode Mode, int WorkerCount, int ThreadParallelism, int DisplayParallelism) Plan(
+        public (ExecutionMode Mode, int WorkerCount, int ThreadParallelism) Plan(
             string dllPath,
             ArchiveInfo archiveInfo,
             string archivePath,
@@ -54,8 +58,8 @@ namespace ArchivePasswordTestTool
             }
 
             return useMultiProcess
-                ? (ExecutionMode.MultiProcess, workerProcessCount, threadParallelism, workerProcessCount)
-                : (ExecutionMode.Threaded, 0, threadParallelism, threadParallelism);
+                ? (ExecutionMode.MultiProcess, workerProcessCount, threadParallelism)
+                : (ExecutionMode.Threaded, 0, threadParallelism);
         }
 
         /// <summary>从池中取出一个上下文；池空时按需新建</summary>

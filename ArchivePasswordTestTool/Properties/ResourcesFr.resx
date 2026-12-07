@@ -490,13 +490,7 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
   <data name="HashcatVerificationFailed" xml:space="preserve">
     <value>hashcat signale une correspondance mais 7-Zip la rejette ; retour au moteur intégré.</value>
   </data>
-  <data name="HashcatExhausted" xml:space="preserve">
-    <value>hashcat a épuisé les {0} candidats sans correspondance.</value>
-  </data>
   <data name="HashcatFailedFallback" xml:space="preserve">
     <value>hashcat n'a pas pu terminer ({0}) ; retour au moteur intégré.</value>
-  </data>
-  <data name="HashcatNormalized" xml:space="preserve">
-    <value>L'entrée hashcat a été normalisée : {0}</value>
   </data>
 </root>

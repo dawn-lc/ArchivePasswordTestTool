@@ -490,13 +490,7 @@
   <data name="HashcatVerificationFailed" xml:space="preserve">
     <value>hashcat 报告命中，但 7-Zip 复核未通过；已回退到本方案。</value>
   </data>
-  <data name="HashcatExhausted" xml:space="preserve">
-    <value>hashcat 已跑完 {0} 条候选，未找到匹配的密码。</value>
-  </data>
   <data name="HashcatFailedFallback" xml:space="preserve">
     <value>hashcat 未能完成（{0}）；已回退到本方案。</value>
-  </data>
-  <data name="HashcatNormalized" xml:space="preserve">
-    <value>hashcat 输入已规范化：{0}</value>
   </data>
 </root>

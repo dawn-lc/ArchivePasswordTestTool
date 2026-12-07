@@ -646,7 +646,7 @@ namespace ArchivePasswordTestTool
                 packSizeIndex += packStreams;
             }
 
-            return new SevenZipHashLayout { IsEncodedHeader = encodedHeader, Folders = folders };
+            return new SevenZipHashLayout { Folders = folders };
         }
 
         private static SevenZipStoreLayout? Parse(byte[] header, long signatureOffset)
@@ -1626,9 +1626,6 @@ namespace ArchivePasswordTestTool
     /// <summary>7z 归档里可导出的 folder 集合</summary>
     internal sealed class SevenZipHashLayout
     {
-        /// <summary>是否为编码头形态（<c>-mhe</c> 或头被压缩）：此时唯一的 folder 就是头本身</summary>
-        public required bool IsEncodedHeader { get; init; }
-
         /// <summary>全部 folder（顺序与归档中的顺序一致，偏移已换算成文件绝对位置）</summary>
         public required List<SevenZipHashFolder> Folders { get; init; }
     }

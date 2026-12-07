@@ -490,13 +490,7 @@
   <data name="HashcatVerificationFailed" xml:space="preserve">
     <value>hashcat は一致を報告しましたが、7-Zip で拒否されました。内蔵エンジンに戻ります。</value>
   </data>
-  <data name="HashcatExhausted" xml:space="preserve">
-    <value>hashcat は候補 {0} 件をすべて試しましたが、一致しませんでした。</value>
-  </data>
   <data name="HashcatFailedFallback" xml:space="preserve">
     <value>hashcat を完了できませんでした（{0}）。内蔵エンジンに戻ります。</value>
-  </data>
-  <data name="HashcatNormalized" xml:space="preserve">
-    <value>hashcat の入力を正規化しました：{0}</value>
   </data>
 </root>

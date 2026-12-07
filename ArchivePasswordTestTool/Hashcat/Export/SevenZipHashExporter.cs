@@ -179,23 +179,7 @@ namespace ArchivePasswordTestTool.Hashcat
                 builder.Append('$').Append(chain.CoderAttributes);
             }
 
-            var normalizations = new List<string>();
-
-            if (layout.IsEncodedHeader)
-            {
-                normalizations.Add("归档加密了文件名（-mhe），导出的是加密头流本身：验证的是同一个密码。");
-            }
-
-            if (layout.Folders.Count > 1)
-            {
-                int index = layout.Folders.IndexOf(best);
-                normalizations.Add(
-                    string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"归档含 {layout.Folders.Count} 个压缩流，只导出第 {index + 1} 个（CRC 覆盖 {best.CrcDataLength} 字节）；其余流验证的是同一个密码。"));
-            }
-
-            return HashcatExport.Success(HashcatMode.SevenZip, builder.ToString(), normalizations);
+            return HashcatExport.Success(HashcatMode.SevenZip, builder.ToString());
         }
 
         /// <summary>

@@ -112,7 +112,7 @@ unrar 的 `pbkdf2()`（`crypt5.cpp`）一次算出三份输出：
 | 文件 | 职责 |
 | --- | --- |
 | `HashcatMode.cs` | 模式编号（`11600` / `12500` / `13000` / `13600` / `17200` / `17210` / `23700` / `23800`，直接取 hashcat 的模块号，不做重映射） |
-| `HashcatExport.cs` | 导出结果：三态（`Supported` / `Normalized` / `Unsupported`）+ 失败原因枚举 + 规范化说明 |
+| `HashcatExport.cs` | 导出结果：二态（`Supported` / `Unsupported`）+ 失败原因枚举 |
 | `HashcatExporter.cs` | 按格式分派的入口；分卷走 `LogicalFileStream` |
 | `SevenZipHashExporter.cs` | `$7z$` 串，含「规范化」 |
 | `Rar5HashExporter.cs` | `$rar5$` 串 |
@@ -136,6 +136,8 @@ unrar 的 `pbkdf2()`（`crypt5.cpp`）一次算出三份输出：
 
 挑选顺序按「CRC 覆盖的明文长度」升序（哈希行长度与之成正比），与 `7z2hashcat` 的 `ANALYZE_ALL_STREAMS_TO_FIND_SHORTEST_DATA_BUF` 同一思路。
 
+**这些取舍不给用户看。** 曾经为它们配了一套「hashcat 输入已规范化：……」的提示，连同 `Normalized` 状态与 `Notes` 管道一起删了：无论是整个包还是加密头流，验证的都是同一个密码，用户拿到结论即可；解释我们抽了哪个 folder 只会把输出变噪（实测用户第一反应就是问「这段意义何在」）。
+
 **明确拒绝**（不降级、不猜）：未加密、结构读不通、没有定义 CRC、密文超过 8 MiB（hash 行上限 16 MiB 的一半）、coder 链是级联多压缩器或 BCJ2、RAR5 缺 `PswCheck`。
 
 ### 4.1.1 已支持的格式与模式
@@ -155,7 +157,7 @@ unrar 的 `pbkdf2()`（`crypt5.cpp`）一次算出三份输出：
 
 - **`12500` 只能导出结束头**。hashcat 把「解密后的 16 字节」写死成 `c4 3d 7b 00 40 07 00 …`——那是结束头的明文，而结束头的内容对所有归档都一样，只有它能提供固定判据。导出文件头（文件名、大小、CRC 每个归档都不同）会永远匹配不上，且 hashcat 不会报任何错。分卷归档的结束头是 20 字节明文（32 字节密文），末尾布局不同，明确拒绝。
 - **`23700` / `23800` 拒绝 `UNP_VER < 29`**：更早版本密码按 ANSI 字节参与 KDF，而 hashcat 一律按 UTF-16LE 编码，导出必然对不上。没有 `LHD_SALT` 的 RAR 2.x 旧加密、分卷、`LHD_LARGE`（大小超出 32 位）、压缩后长度不是 16 的倍数，同样拒绝。
-- **ZIP 拒绝**：AE-1（认证码覆盖明文，没密码取不到）、data descriptor（本地头里没有 CRC 与大小，数据边界不可知）、ZIP64（大小在 extra 里）、Store/Deflate 以外的压缩方法。
+- **ZIP 拒绝**：AE-1（认证码覆盖明文，没密码取不到）、Store/Deflate 以外的压缩方法、密文超过 hash 行上限。**data descriptor 与 ZIP64 现已支持**：两者的难处只是「本地头里没有真实大小」，而中央目录给了权威值。
 
 这些情形目前由快筛（store 单文件）或 7-Zip 完整解密承担，所以功能上不缺；缺的只是「把 KDF 搬到 GPU」这一层收益。
 
@@ -228,7 +230,9 @@ hashcat 默认按 UTF-8 读字典，而本项目的 `DictionaryEncoding` 会探�
 | 合成 RAR5（真 PswCheck） | 13000 | 破解出 `Correct123!` | 12 s |
 | `SecretZip.zip`（store） | 17210 | 破解出 `Correct123!` | 7 s |
 | 合成 ZIP（deflate） | 17200 | 破解出 `Correct123!` | 4 s |
-| 合成 ZIP（2 个条目） | 17200 | 破解出 `Correct123!` + 规范化提示 | 2 s |
+| 合成 ZIP（2 个条目） | 17200 | 破解出 `Correct123!` | 2 s |
+| 合成 ZIP（data descriptor） | 17210 | 破解出 `Correct123!` | 2 s |
+| 合成 ZIP（ZIP64） | 17210 | 破解出 `Correct123!` | 2 s |
 | 合成 ZIP（WinZip AES-256，AE-2） | 13600 | 破解出 `Correct123!` | 5 s |
 | 合成 RAR4（数据加密 + store） | 23700 | 破解出 `Correct123!` | 3 s |
 | 合成 RAR4（头加密 `-hp`） | 12500 | 破解出 `Correct123!` | 4 s |

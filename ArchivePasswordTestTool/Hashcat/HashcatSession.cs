@@ -27,9 +27,6 @@ namespace ArchivePasswordTestTool.Hashcat
         /// <summary>不可用 / 失败的原因（直接展示给用户）</summary>
         public string? Error { get; init; }
 
-        /// <summary>规范化说明（导出器做过的取舍，必须如实转告）</summary>
-        public IReadOnlyList<string> Notes { get; init; } = [];
-
         /// <summary>参与测试的候选数（结果面板用）</summary>
         public int PasswordCount { get; init; }
     }
@@ -110,13 +107,11 @@ namespace ArchivePasswordTestTool.Hashcat
                     {
                         Attempt = HashcatAttempt.Cracked,
                         Password = run.Password,
-                        Notes = inputs.Notes,
                         PasswordCount = inputs.PasswordCount,
                     },
                     HashcatRunStatus.Exhausted => new HashcatSessionResult
                     {
                         Attempt = HashcatAttempt.Exhausted,
-                        Notes = inputs.Notes,
                         PasswordCount = inputs.PasswordCount,
                     },
                     HashcatRunStatus.Aborted => new HashcatSessionResult

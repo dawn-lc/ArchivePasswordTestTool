@@ -167,17 +167,7 @@ namespace ArchivePasswordTestTool.Hashcat
                 ? HashcatMode.Rar4Stored
                 : HashcatMode.Rar4Compressed;
 
-            var normalizations = new List<string>();
-
-            if (candidates.Count > 1)
-            {
-                normalizations.Add(
-                    string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"RAR4 含 {candidates.Count} 个可导出的加密条目，只导出了其中最小的一个；它们验证的是同一个密码。"));
-            }
-
-            return HashcatExport.Success(mode, hashLine, normalizations);
+            return HashcatExport.Success(mode, hashLine);
         }
 
         /// <summary>

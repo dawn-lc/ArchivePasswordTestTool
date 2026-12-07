@@ -1,16 +1,15 @@
 namespace ArchivePasswordTestTool.Hashcat
 {
-    /// <summary>导出结果的三态</summary>
+    /// <summary>导出结果的二态：能用 / 不能用</summary>
+    /// <para>
+    /// 曾经还有一个 <c>Normalized</c> 态，用来标注「只抽取了归档里的一个可验证子单元，
+    /// 附一大段说明向用户解释」。那些说明对用户没有任何可操作价值（无论是整个包还是加密头流，
+    /// 验证的都是同一个密码），只会让输出变噪，因此连状态一起删了。
+    /// </para>
     internal enum HashcatExportStatus
     {
-        /// <summary>归档本身就直接可导出</summary>
+        /// <summary>导出了能直接交给 hashcat 的串</summary>
         Supported,
-
-        /// <summary>
-        /// 归档整体不可导出，但从中抽出了一个可验证的子单元（某个 folder / 加密头 / 某个条目），
-        /// 抽出来的东西与原始归档验证的是同一个密码。这就是「规范化」。
-        /// </summary>
-        Normalized,
 
         /// <summary>无法导出（原因见 <see cref="HashcatExport.Reason"/>）</summary>
         Unsupported,
@@ -66,26 +65,14 @@ namespace ArchivePasswordTestTool.Hashcat
         /// <summary>不可导出时的技术细节（给日志与界面用，不要求用户看懂）</summary>
         public string? Detail { get; init; }
 
-        /// <summary>
-        /// 为了导出做过的规范化动作。空表示归档原样就能用；
-        /// 非空时调用方应当把这几条如实告诉用户，否则用户会以为自己拿到的是「整个归档」的 hash。
-        /// </summary>
-        public IReadOnlyList<string> Normalizations { get; init; } = [];
-
         public bool IsSupported => Status != HashcatExportStatus.Unsupported;
 
-        public static HashcatExport Success(
-            HashcatMode mode,
-            string hashLine,
-            IReadOnlyList<string>? normalizations = null) => new()
-            {
-                Status = normalizations is { Count: > 0 }
-                    ? HashcatExportStatus.Normalized
-                    : HashcatExportStatus.Supported,
-                Mode = mode,
-                HashLine = hashLine,
-                Normalizations = normalizations ?? [],
-            };
+        public static HashcatExport Success(HashcatMode mode, string hashLine) => new()
+        {
+            Status = HashcatExportStatus.Supported,
+            Mode = mode,
+            HashLine = hashLine,
+        };
 
         public static HashcatExport Unsupported(HashcatUnsupportedReason reason, string? detail = null) => new()
         {
