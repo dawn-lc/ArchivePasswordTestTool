@@ -47,12 +47,9 @@ namespace ArchivePasswordTestTool.Hashcat
         }
 
         /// <summary>
-        /// 首次安装的量级提示（下载 / 解压后）。这是「最近一次实测」的近似值，
+        /// 首次安装的量级提示（下载）。这是「最近一次实测」的近似值，
         /// 只用于让用户在下载前有数量级概念，不作为承诺——真实大小取决于当时的发行版。
         /// </summary>
         public const string ApproximateDownloadSize = "25 MB";
-
-        /// <summary>解压后的磁盘占用（近似值，见 <see cref="ApproximateDownloadSize"/>）</summary>
-        public const string ApproximateInstallSize = "110 MB";
     }
 }

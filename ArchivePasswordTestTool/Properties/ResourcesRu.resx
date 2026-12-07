@@ -470,10 +470,10 @@
     <value>{0} ({1})</value>
   </data>
   <data name="HashcatOfferDetail" xml:space="preserve">
-    <value>Обнаружен графический адаптер: {0}. hashcat может выполнять вывод ключа на GPU. При первом запуске hashcat загружается с GitHub (около {1}, около {2} на диске, только один раз).</value>
+    <value>Обнаружен графический адаптер: {0}</value>
   </data>
   <data name="HashcatOfferPrompt" xml:space="preserve">
-    <value>Проверить с помощью hashcat (GPU)?</value>
+    <value>Проверить с ускорением hashcat (GPU)?</value>
   </data>
   <data name="HashcatExplicitUnavailable" xml:space="preserve">
     <value>hashcat нельзя использовать для этого архива: {0}</value>

@@ -695,8 +695,14 @@ namespace ArchivePasswordTestTool
                 }
             }
 
-            Ui.WriteMuted(string.Format(
-                Resources.HashcatPreparing, Hashcat.HashcatAdvisor.ApproximateDownloadSize));
+            // 已缓存时这一步只是本地扫描（毫秒级），不再提「准备 / 下载」：
+            // 那句提示对已装过的用户是错的，而且进度条本身就是「在干活」的反馈。
+            // 只有真要下载时才说下载多少——那段时间没有任何进度可看。
+            if (Hashcat.HashcatInstaller.FindInstalled() is null)
+            {
+                Ui.WriteMuted(string.Format(
+                    Resources.HashcatPreparing, Hashcat.HashcatAdvisor.ApproximateDownloadSize));
+            }
 
             stopwatch.Restart();
 

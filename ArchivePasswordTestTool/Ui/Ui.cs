@@ -501,20 +501,20 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 提供 hashcat 选项前的说明：给出「检测到哪块显卡」「下载与占用多少」。
+        /// 提供 hashcat 选项前的说明：只说检测到哪块显卡，紧接着就是「要不要用」的提问。
+        /// <para>
+        /// 下载与磁盘占用不在这里给：等价于「还没答应，先报开销」，而真到那一刻还会再提示一次。
+        /// 把提示留到 <see cref="Resources.HashcatPreparing"/>（仅未缓存时输出），一句话就够。
+        /// </para>
         /// <para>
         /// 不给耗时——本方案的耗时依赖假设吞吐，hashcat 的耗时取决于具体显卡型号，两者我们都无从预知。
-        /// 编一个数字比不给更糟：用户会拿它当承诺。给出已知的事实，让用户自己决定。
+        /// 编一个数字比不给更糟：用户会拿它当承诺。
         /// </para>
         /// </summary>
         public static void WriteHashcatOffer(string gpuName)
         {
             AnsiConsole.WriteLine();
-            WriteWarning(string.Format(
-                Resources.HashcatOfferDetail,
-                gpuName,
-                Hashcat.HashcatAdvisor.ApproximateDownloadSize,
-                Hashcat.HashcatAdvisor.ApproximateInstallSize));
+            WriteWarning(string.Format(Resources.HashcatOfferDetail, gpuName));
             AnsiConsole.WriteLine();
         }
 

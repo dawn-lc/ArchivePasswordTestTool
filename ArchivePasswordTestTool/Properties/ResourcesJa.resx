@@ -470,10 +470,10 @@
     <value>{0}（{1}）</value>
   </data>
   <data name="HashcatOfferDetail" xml:space="preserve">
-    <value>GPU を検出しました：{0}。hashcat は鍵導出を GPU で行えます。初回のみ GitHub から hashcat をダウンロードします（約 {1}、展開後約 {2}）。</value>
+    <value>GPU を検出しました：{0}</value>
   </data>
   <data name="HashcatOfferPrompt" xml:space="preserve">
-    <value>代わりに hashcat（GPU）で試しますか？</value>
+    <value>代わりに hashcat（GPU）で高速化して試しますか？</value>
   </data>
   <data name="HashcatExplicitUnavailable" xml:space="preserve">
     <value>このアーカイブでは hashcat を使用できません：{0}</value>

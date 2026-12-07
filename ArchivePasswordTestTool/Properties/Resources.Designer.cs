@@ -1201,7 +1201,7 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
-        ///   查找类似 A graphics adapter was detected 的本地化字符串。
+        ///   查找类似 Graphics adapter detected 的本地化字符串。
         /// </summary>
         public static string HashcatOfferDetail
         {
@@ -1212,7 +1212,7 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
-        ///   查找类似 Test with hashcat (GPU) instead? 的本地化字符串。
+        ///   查找类似 Test with hashcat (GPU) acceleration instead? 的本地化字符串。
         /// </summary>
         public static string HashcatOfferPrompt
         {

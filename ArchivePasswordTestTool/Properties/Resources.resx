@@ -470,10 +470,10 @@ You can also download it manually from the releases page.</value>
     <value>{0} ({1})</value>
   </data>
   <data name="HashcatOfferDetail" xml:space="preserve">
-    <value>A graphics adapter was detected: {0}, so hashcat can run the key derivation on the GPU. The first run downloads hashcat from GitHub (about {1}, about {2} on disk, downloaded once).</value>
+    <value>Graphics adapter detected: {0}</value>
   </data>
   <data name="HashcatOfferPrompt" xml:space="preserve">
-    <value>Test with hashcat (GPU) instead?</value>
+    <value>Test with hashcat (GPU) acceleration instead?</value>
   </data>
   <data name="HashcatExplicitUnavailable" xml:space="preserve">
     <value>hashcat cannot be used for this archive: {0}</value>

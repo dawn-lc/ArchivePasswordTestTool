@@ -1206,7 +1206,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 - 退出码 `0`/`1` 才算「跑完了」；`2` 中止、`3` checkpoint、`4` 显存不足、`255` 错误。**主动取消**时进程由我们终止（Windows 退出码 `-1`），按「已取消」处理而不是「未预期退出码」。
 - potfile 与 outfile 都放在临时目录，且 `WorkingDirectory` 必须是 hashcat 安装目录（它按相对路径找 `modules/`）。**因此交给 hashcat 的路径必须全部是绝对路径**：用户给的是相对路径，在 hashcat 的 cwd 下会解析失败（退出码 `-2` + `No such file or directory`）——`HashcatPreparation` 统一 `Path.GetFullPath`，有回归测试。
 - 判定层 `HashcatAdvisor` 是纯函数：可导出 + 有硬件显卡。显卡用 `EnumDisplayDevicesW` 探测（< 1 ms、不启进程），只排除软件渲染/远程适配器，**不区分集显与独显**。
-- 交互默认 N，且只给已知的两个事实（显卡名 / 下载与占用）；**不估算也不展示任何耗时**。`-UseHashcat` 跳过自动判定（导出不支持时会明说原因），`-NoHashcat` 禁用；自动建议路径下重定向既不问也不下载，而显式 `-UseHashcat` 本身没有询问环节，重定向也会照做。
+- 交互默认 N，只给一个已知事实（检测到的显卡名）；下载体积留到真要下载时才提示（`HashcatPreparing` 只在未缓存时输出，已缓存时本地扫描是毫秒级、不输出）；**不估算也不展示任何耗时**。`-UseHashcat` 跳过自动判定（导出不支持时会明说原因），`-NoHashcat` 禁用；自动建议路径下重定向既不问也不下载，而显式 `-UseHashcat` 本身没有询问环节，重定向也会照做。
 - 进度：慢哈希 + 整词表时 hashcat 只在整轮结束时才报进度（实测 20 万条全程 `[0, 200000]`），所以进度条保持不确定态、描述里显示 hashcat 报的实时速度，不显示百分比。`APTT_HASHCAT_STATUS_LOG=<文件>` 可把每条状态 JSON 追写下来排查。
 - 命中后**必须用 7-Zip 复核**（`ArchiveContext.TestPassword`），复核不过则回退本方案；hashcat 穷尽则直接出结论——它做的是完整验证，结果面板不带「签名筛选」的保留说明。任何失败都回退，不中断测密。
 - 导出正确性只能靠外部权威验证，分两层。`HashcatExportTests` 不加 `APTT_HASHCAT` 就能跑，但它**不能写死常量**：样本是测试前用 `7z a` 现生成的，而 7-Zip 为每个归档随机生成 AES 盐与 IV，同一份载荷连跑两次字节都不同，写死的 IV/CRC/密文哈希只在生成样本那台机器上成立（实测本地绿、CI 红）。现在的判据全部从**当前这份归档**推导：`7z l -slt` 提供 CRC / 打包大小 / 解包大小 / `LZMA2:16 7zAES:19` 方法串；32 字节签名头里的 `NextHeaderOffset` 定位打包流；再用串里的（kdf 次数, 盐, IV）真解一次密文，补齐区必须全零、`-mhe` 的解密结果必须以 `0x01`/`0x17` 开头。`HashcatCalibrationTests` 才是终审：用**真 hashcat** 跑字典，受 `APTT_HASHCAT` 门控（CI 没有 hashcat）：

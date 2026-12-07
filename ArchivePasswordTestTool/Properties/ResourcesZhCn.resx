@@ -470,10 +470,10 @@
     <value>{0}（{1}）</value>
   </data>
   <data name="HashcatOfferDetail" xml:space="preserve">
-    <value>已检测到显卡：{0}，hashcat 可以把密钥派生放到显卡上。首次使用会从 GitHub 下载 hashcat（约 {1}，解压后约 {2}，只需一次）。</value>
+    <value>已检测到显卡：{0}</value>
   </data>
   <data name="HashcatOfferPrompt" xml:space="preserve">
-    <value>改用 hashcat（显卡）测试吗？</value>
+    <value>改用 hashcat（GPU）加速测试吗？</value>
   </data>
   <data name="HashcatExplicitUnavailable" xml:space="preserve">
     <value>该归档无法使用 hashcat：{0}</value>

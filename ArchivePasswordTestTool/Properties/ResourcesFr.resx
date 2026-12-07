@@ -470,10 +470,10 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
     <value>{0} ({1})</value>
   </data>
   <data name="HashcatOfferDetail" xml:space="preserve">
-    <value>Un adaptateur graphique a été détecté : {0}. hashcat peut effectuer la dérivation de clé sur le GPU. Le premier lancement télécharge hashcat depuis GitHub (environ {1}, environ {2} sur disque, une seule fois).</value>
+    <value>Adaptateur graphique détecté : {0}</value>
   </data>
   <data name="HashcatOfferPrompt" xml:space="preserve">
-    <value>Tester avec hashcat (GPU) à la place ?</value>
+    <value>Tester avec l'accélération hashcat (GPU) à la place ?</value>
   </data>
   <data name="HashcatExplicitUnavailable" xml:space="preserve">
     <value>hashcat ne peut pas être utilisé pour cette archive : {0}</value>
