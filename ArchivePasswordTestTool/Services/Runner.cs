@@ -431,9 +431,8 @@ namespace ArchivePasswordTestTool
 
             // 分卷按逻辑流读取（§3.1）：把 .001/.002/… 拼成一条流再提取。
             // 只读首卷会把 sample 截在卷边界上，算出与完整归档不同的 id
-            IReadOnlyList<string> paths = ArchiveContext.TryGetVolumePaths(archivePath, out List<string> volumes)
-                ? volumes
-                : [archivePath];
+            bool linked = VolumeSet.TryCollect(archivePath, out List<string> volumes);
+            IReadOnlyList<string> paths = VolumeSet.Resolve(archivePath, linked, volumes);
 
             proofMaterial = Proof.ProofMaterialReader.TryRead(paths, info.Type, info.SignatureOffset);
             return proofMaterial;
@@ -680,9 +679,8 @@ namespace ArchivePasswordTestTool
                 return false;
             }
 
-            IReadOnlyList<string> volumePaths = ArchiveContext.TryGetVolumePaths(archivePath, out List<string> volumes)
-                ? volumes
-                : [archivePath];
+            bool linked = VolumeSet.TryCollect(archivePath, out List<string> volumes);
+            IReadOnlyList<string> volumePaths = VolumeSet.Resolve(archivePath, linked, volumes);
 
             // 导出判定放在询问之前：导不出来就没有「改用 hashcat」这个选项。
             // 它只读头部的少量字节，不会把整个归档扫一遍

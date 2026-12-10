@@ -256,7 +256,7 @@ public sealed class ProofMaterialTests(TestDataFixture fx, ITestOutputHelper out
     public void SplitVolumesYieldSameMaterialAsConcatenatedFile()
     {
         string firstVolume = fx.Archive("SecretSplit.7z.001");
-        Assert.True(ArchiveContext.TryGetVolumePaths(firstVolume, out List<string> volumes));
+        Assert.True(VolumeSet.TryCollect(firstVolume, out List<string> volumes));
         Assert.True(volumes.Count > 1);
 
         ProofMaterial? fromVolumes = ReadMaterial("SecretSplit.7z.001");
@@ -337,9 +337,8 @@ public sealed class ProofMaterialTests(TestDataFixture fx, ITestOutputHelper out
         var (format, offset) = ArchiveFormatDetector.DetectArchiveFormat(path);
 
         // 分卷必须按逻辑流读（§3.1）：只读首卷会让 sample 截在卷边界上，算出另一个 id
-        IReadOnlyList<string> paths = ArchiveContext.TryGetVolumePaths(path, out List<string> volumes)
-            ? volumes
-            : [path];
+        bool linked = VolumeSet.TryCollect(path, out List<string> volumes);
+        IReadOnlyList<string> paths = VolumeSet.Resolve(path, linked, volumes);
 
         return ProofMaterialReader.TryRead(paths, format, offset);
     }

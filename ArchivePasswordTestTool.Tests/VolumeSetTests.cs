@@ -1,13 +1,17 @@
 namespace ArchivePasswordTestTool.Tests;
 
 /// <summary>
-/// TryGetVolumePaths 单元测试：不依赖压缩包样本，用临时文件验证分卷收集规则。
+/// <see cref="VolumeSet"/> 单元测试：不依赖压缩包样本，用临时文件验证分卷收集与断档判定规则。
+/// <para>
+/// 这些规则是纯文件名逻辑，与「怎么用 7-Zip 打开」无关，因此可以完全脱离 7z.dll 跑——
+/// 它们原先挂在 <c>ArchiveContext</c> 上，测一条命名规则要拖进整个 COM 上下文。
+/// </para>
 /// </summary>
-public sealed class VolumePathTests : IDisposable
+public sealed class VolumeSetTests : IDisposable
 {
     private readonly string _dir;
 
-    public VolumePathTests()
+    public VolumeSetTests()
     {
         _dir = Path.Combine(Path.GetTempPath(), $"ApttVol{Guid.NewGuid():N}");
         Directory.CreateDirectory(_dir);
@@ -31,7 +35,7 @@ public sealed class VolumePathTests : IDisposable
         Volume("a.7z.001");
         Volume("a.7z.002");
 
-        bool linked = ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "a.7z.001"), out var paths);
+        bool linked = VolumeSet.TryCollect(Path.Combine(_dir, "a.7z.001"), out var paths);
 
         Assert.True(linked);
         Assert.Equal(2, paths.Count);
@@ -48,7 +52,7 @@ public sealed class VolumePathTests : IDisposable
         Volume("b.7z.010");
 
         // 仅收集连续分卷：.003 缺失，.010 不应出现
-        bool linked = ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "b.7z.001"), out var paths);
+        bool linked = VolumeSet.TryCollect(Path.Combine(_dir, "b.7z.001"), out var paths);
 
         Assert.True(linked);
         Assert.Equal(2, paths.Count);
@@ -59,7 +63,7 @@ public sealed class VolumePathTests : IDisposable
     {
         Volume("c.7z.001");
 
-        Assert.False(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "c.7z.001"), out var paths));
+        Assert.False(VolumeSet.TryCollect(Path.Combine(_dir, "c.7z.001"), out var paths));
         Assert.Empty(paths);
     }
 
@@ -70,7 +74,7 @@ public sealed class VolumePathTests : IDisposable
         Volume("d.7z.002");
 
         // 从中间分卷无法拼出完整流，必须从 .001 开始
-        Assert.False(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "d.7z.002"), out _));
+        Assert.False(VolumeSet.TryCollect(Path.Combine(_dir, "d.7z.002"), out _));
     }
 
     [Fact]
@@ -79,7 +83,7 @@ public sealed class VolumePathTests : IDisposable
         Volume("e.7z.002");
         Volume("e.7z.003");
 
-        Assert.False(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "e.7z.001"), out _));
+        Assert.False(VolumeSet.TryCollect(Path.Combine(_dir, "e.7z.001"), out _));
     }
 
     [Fact]
@@ -87,7 +91,7 @@ public sealed class VolumePathTests : IDisposable
     {
         Volume("plain.7z");
 
-        Assert.False(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "plain.7z"), out _));
+        Assert.False(VolumeSet.TryCollect(Path.Combine(_dir, "plain.7z"), out _));
     }
 
     [Theory]
@@ -99,7 +103,7 @@ public sealed class VolumePathTests : IDisposable
         Volume(name);
         Volume("f.7z.003");
 
-        Assert.False(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, name), out _));
+        Assert.False(VolumeSet.TryCollect(Path.Combine(_dir, name), out _));
     }
 
     /// <summary>
@@ -113,7 +117,7 @@ public sealed class VolumePathTests : IDisposable
         Volume("g.7z.0002");
         Volume("g.7z.0003");
 
-        Assert.True(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "g.7z.0001"), out var paths));
+        Assert.True(VolumeSet.TryCollect(Path.Combine(_dir, "g.7z.0001"), out var paths));
         Assert.Equal(3, paths.Count);
         Assert.EndsWith("g.7z.0003", paths[2]);
     }
@@ -129,7 +133,7 @@ public sealed class VolumePathTests : IDisposable
         Volume("h.7z.01");
         Volume("h.7z.02");
 
-        Assert.True(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "h.7z.00"), out var paths));
+        Assert.True(VolumeSet.TryCollect(Path.Combine(_dir, "h.7z.00"), out var paths));
         Assert.Equal(3, paths.Count);
         Assert.EndsWith("h.7z.00", paths[0]);
         Assert.EndsWith("h.7z.02", paths[2]);
@@ -154,11 +158,11 @@ public sealed class VolumePathTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_dir, "i.7z.99")));
         Assert.True(File.Exists(Path.Combine(_dir, "i.7z.100")));
 
-        Assert.True(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "i.7z.01"), out var paths));
+        Assert.True(VolumeSet.TryCollect(Path.Combine(_dir, "i.7z.01"), out var paths));
         Assert.Equal(100, paths.Count);
         Assert.EndsWith("i.7z.100", paths[^1]);
 
-        Assert.False(ArchiveContext.TryFindMissingVolume(Path.Combine(_dir, "i.7z.01"), paths, out _));
+        Assert.False(VolumeSet.TryFindMissing(Path.Combine(_dir, "i.7z.01"), paths, out _));
     }
 
     /// <summary>位宽变化处缺卷也必须被发现：<c>.99</c> 之后直接是 <c>.101</c>，缺的就是 <c>.100</c></summary>
@@ -172,10 +176,10 @@ public sealed class VolumePathTests : IDisposable
 
         Volume("j.7z.101");
 
-        Assert.True(ArchiveContext.TryGetVolumePaths(Path.Combine(_dir, "j.7z.01"), out var paths));
+        Assert.True(VolumeSet.TryCollect(Path.Combine(_dir, "j.7z.01"), out var paths));
         Assert.Equal(99, paths.Count);
 
-        Assert.True(ArchiveContext.TryFindMissingVolume(Path.Combine(_dir, "j.7z.01"), paths, out string missing));
+        Assert.True(VolumeSet.TryFindMissing(Path.Combine(_dir, "j.7z.01"), paths, out string missing));
         Assert.EndsWith("j.7z.100", missing);
     }
 
@@ -185,6 +189,6 @@ public sealed class VolumePathTests : IDisposable
         string path = Path.Combine(_dir, "nodot");
         File.WriteAllBytes(path, [1]);
 
-        Assert.False(ArchiveContext.TryGetVolumePaths(path, out _));
+        Assert.False(VolumeSet.TryCollect(path, out _));
     }
 }

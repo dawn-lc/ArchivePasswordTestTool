@@ -1,5 +1,8 @@
 using System.Buffers.Binary;
 using System.Text;
+
+// 唯一一个跨到在线共享契约的引用：头部解析的长度上限就是协议规定的上限（§4）。
+// 再定一份同样的上限会变成两个真相源，一旦协议调整就会出现「解析器还在放行超过契约的头」。
 using ArchivePasswordTestTool.Proof;
 
 namespace ArchivePasswordTestTool
@@ -490,7 +493,7 @@ namespace ArchivePasswordTestTool
             }
         }
 
-        /// <summary>同 <see cref="TryReadHashLayout(string, long)"/>，但复用调用方已打开的流（分卷时传 <see cref="Proof.LogicalFileStream"/>）</summary>
+        /// <summary>同 <see cref="TryReadHashLayout(string, long)"/>，但复用调用方已打开的流（分卷时传 <see cref="LogicalFileStream"/>）</summary>
         public static SevenZipHashLayout? TryReadHashLayout(Stream stream, long signatureOffset)
         {
             if (signatureOffset < 0 || stream.Length < signatureOffset + SignatureSize)

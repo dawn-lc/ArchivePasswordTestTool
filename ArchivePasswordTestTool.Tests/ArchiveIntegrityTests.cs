@@ -60,10 +60,10 @@ public sealed class ArchiveIntegrityTests(TestDataFixture fx, ITestOutputHelper 
         CopyVolumes();
 
         string first = Target($"{SplitStem}.001");
-        _ = ArchiveContext.TryGetVolumePaths(first, out var volumes);
+        _ = VolumeSet.TryCollect(first, out var volumes);
 
         Assert.True(volumes.Count > 1);
-        Assert.False(ArchiveContext.TryFindMissingVolume(first, volumes, out string missing));
+        Assert.False(VolumeSet.TryFindMissing(first, volumes, out string missing));
         Assert.Empty(missing);
     }
 
@@ -75,12 +75,12 @@ public sealed class ArchiveIntegrityTests(TestDataFixture fx, ITestOutputHelper 
         File.Delete(Target($"{SplitStem}.004"));
 
         string first = Target($"{SplitStem}.001");
-        _ = ArchiveContext.TryGetVolumePaths(first, out var volumes);
+        _ = VolumeSet.TryCollect(first, out var volumes);
 
         // 收集逻辑遇缺口即停，只拿到前三卷——这正是旧实现「看起来一切正常」的原因
         Assert.Equal(3, volumes.Count);
 
-        Assert.True(ArchiveContext.TryFindMissingVolume(first, volumes, out string missing));
+        Assert.True(VolumeSet.TryFindMissing(first, volumes, out string missing));
         Assert.Equal($"{SplitStem}.004", Path.GetFileName(missing));
     }
 

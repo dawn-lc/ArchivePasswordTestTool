@@ -19,7 +19,8 @@ ArchivePasswordTestTool/
 ├─ Interop/          7-Zip 原生互操作：COM 契约与回调、库加载、归档生命周期包装（ArchiveContext）、
 │  │                 归档属性采集（ArchiveInspector）、格式 GUID
 │  └─ Native/        其余原生调用：Windows 控制台 API、CPU 拓扑、两套 bcrypt 密钥派生
-├─ Formats/          纯托管的格式知识：文件头识别、明文魔数表、7z/RAR5 头解析、归档范围（起止）探测
+├─ Formats/          纯托管的格式知识：文件头识别、明文魔数表、7z/RAR5/RAR4/ZIP 头解析、
+│                    归档范围（起止）探测、LZMA1 编码头展开、多分卷逻辑流（LogicalFileStream）
 ├─ FastFilter/       快速判错子系统：探针接口与实现、密码流、调度器与候选分发
 ├─ Hashcat/          hashcat 后端，按流水线顺序分层：
 │  ├─ HashcatMode.cs / HashcatExport.cs   模式编号与导出结果模型
@@ -27,10 +28,10 @@ ArchivePasswordTestTool/
 │  ├─ Prepare/       hash 文件 + 规范化字典（编码 / 去重 / 行尾）
 │  ├─ Install/       获取与解压（GitHub Release 下载、内嵌 7z.dll 解压）
 │  └─ Run/           调用 hashcat 并读回结果（--status-json 进度、退出码分类）
-├─ Proof/            在线共享的内存硬工作量证明与 RAR5/7z 材料读取（含逻辑分卷流）
+├─ Proof/            在线共享的内存硬工作量证明与验证材料（Argon2d / Merkle / 材料提取与校验）
 ├─ Services/         业务核心，按职责分层：
 │  ├─ Runner.cs / Planner.cs / MultiProcess.cs / CostEstimate.cs / ParallelismLimit.cs   测密主流程与并行
-│  ├─ Archive/       归档信息、分离、7-Zip 环境定位、内嵌 dll 提取
+│  ├─ Archive/       归档信息、异常类型、分卷命名规则、分离、7-Zip 环境定位、内嵌 dll 提取
 │  ├─ Dictionary/    密码字典与编码探测
 │  ├─ Update/        检查更新、下载与校验、GitHub 访问（Release 查询 / 凭证 / HTTP 传输）
 │  ├─ Online/        在线字典与密码共享
@@ -39,11 +40,17 @@ ArchivePasswordTestTool/
 └─ Properties/       多语言资源（resx，en/zh-CN/ja/fr/ru）
 
 ArchivePasswordTestTool.Tests/   xUnit 测试（样本自动生成）
+├─ Infrastructure/   夹具、样本合成器（RAR4/RAR5/ZIP 各变体）、进程启动入口、门控特性
+└─ *.cs              按被测对象命名（ArchiveTruncationTests / VolumeSetTests / HashcatExportTests …）
 
 build/                          构建期工具：BuildTasks.cs（csproj 里两个 UsingTask 的源码）
 ```
 
-> **目录划分判据**：绝大多数文件共用一个扁平命名空间 `ArchivePasswordTestTool`，目录不产生编译期约束（只有 `Hashcat/` 与 `Proof/` 两个子命名空间）。因此按「这个文件能不能回答『我调用了哪个外部符号』」来分：`Interop/` 下每个文件都直接碰 COM 或原生 API；`Formats/`、`FastFilter/`、`Proof/` 完全由托管代码构成，只依赖 BCL；`Services/` 与 `Hashcat/` 是业务编排。新增文件时按此归类，别再往 `Interop/` 丢纯托管逻辑。
+> **目录划分判据**：绝大多数文件共用一个扁平命名空间 `ArchivePasswordTestTool`，目录不产生编译期约束（只有 `Hashcat/` 是子命名空间）。因此按「这个文件能不能回答『我调用了哪个外部符号』」来分：`Interop/` 下每个文件都直接碰 COM 或原生 API；`Formats/`、`FastFilter/` 完全由托管代码构成，只依赖 BCL；`Services/` 与 `Hashcat/` 是业务编排。新增文件时按此归类，别再往 `Interop/` 丢纯托管逻辑。
+>
+> **`Proof/` 是业务而不是工具**：它只有一个主题——在线共享的验证材料与工作量证明。`LogicalFileStream`（多分卷拼流）与 `LzmaDecoder`（7z 编码头展开）曾放在这里，导致归档打开、hash 导出、材料提取三条路都要写 `Proof.` 前缀，看起来像是「核心流程依赖在线共享」。它们已移到 `Formats/`。唯一的例外是 `SevenZipHeaderReader` 用 `ProofLimits.HeaderMaxBytes` 当解析上限——那是协议规定的头长上限，再定一份同样数值的常量会变成两个真相源。
+>
+> **`SevenZipHeaderReader`（约 1.5 千行）刻意不拆**：它是一次遍历解析 7z 头的单入口（pack/unpack/folder/substreams/files 信息），三个消费者（hash 导出、快存快筛、材料提取）共用同一份解析结果。按消费者拆文件要把十个 `private` 解析方法提成 `internal`，用可见性换来的只是「找方法少滚一屏」，不划算。
 >
 > **子目录只在文件数多到一眼看不清时才加**：`Services/` 与 `Hashcat/` 内各按职责/流水线分了一层；再往下拆就变成「找个文件要点三次目录」，反而更难。新增文件优先放进已有子目录，确实不属于任何一组时才新建。
 
@@ -766,7 +773,7 @@ header 加密分支判密码只有一句话：`Open` 是否返回 `S_OK`。于�
 
 | 证据 | 实现 | 覆盖 |
 | ---- | ---- | ---- |
-| 文件名断档 | `ArchiveContext.TryFindMissingVolume`（数字后缀 + RAR `.partN.rar`）扫描目录，卷号有洞即点名缺失 | 缺中间卷（`.002` 被删、`part2` 被移走） |
+| 文件名断档 | `VolumeSet.TryFindMissing`（数字后缀 + RAR `.partN.rar`）扫描目录，卷号有洞即点名缺失 | 缺中间卷（`.002` 被删、`part2` 被移走） |
 | 条目数据越界 | `ArchiveInfo.EntryDataEnd` = 各条目 `Position + PackedSize` 的最大值，与 `DiskSize`（各卷之和）比较 | RAR 被截断（文件头在数据前，条目仍能完整枚举）、ZIP 数据区被切 |
 | 结构自证未完 | `ArchiveExtentDetector` 的 `requiredEnd`（7z 起始头 / RAR 块长 / RAR5 数据区越过可用字节数）与 `moreVolumes`（RAR5 结束头声称后面还有卷） | 7z / ZIP 分卷尾卷缺失、只拿到 RAR 首卷 |
 
@@ -813,7 +820,7 @@ header 加密分支判密码只有一句话：`Open` 是否返回 `S_OK`。于�
 | `CSeqName` | `CPP/7zip/Archive/SplitHandler.cpp` | 扩展名整段是数字的（`x.7z.001`），Split handler 自己逐卷 `GetStream` |
 | `CVolumeName` | `CPP/7zip/Archive/Rar/RarVol.h` | RAR 的 `x.rar` / `x.partN.rar` / `x.exe`，由 RAR handler 递增卷号 |
 
-我们的 `TryParseVolumeNaming` 对齐的是前者——因为 7z.dll 的 7z/zip handler 收到流后不会去找下一卷
+我们的 `VolumeSet.TryParseNaming` 对齐的是前者——因为 7z.dll 的 7z/zip handler 收到流后不会去找下一卷
 （链接逻辑在 7z.exe 的 UI 层），这两类分卷必须由调用方拼成连续虚拟流。
 
 `CSeqName` 的判据逐字拆开是：取最后一个点之后的 `ext`，要求「末两位是 `00` 或 `01`」且「更前面的位全是 `0`」，
@@ -835,7 +842,7 @@ header 加密分支判密码只有一句话：`Open` 是否返回 `S_OK`。于�
    开始收集，拼出一条错位的流，最终把「文件是分卷中间的一段」报成「密码不对」。从中间分卷拼不出完整归档，
    直接拒绝比默默错位正确。
 2. **缺卷检测**。`CSeqName` 遇到 `GetStream` 返回 `S_FALSE` 就静默停，缺了 `.004` 的七卷包会被当成
-   「三卷完整」。`TryFindMissingVolume` 额外扫一遍目录，发现存在比已收集编号更大的号就报出缺的是哪一卷。
+   「三卷完整」。`VolumeSet.TryFindMissing` 额外扫一遍目录，发现存在比已收集编号更大的号就报出缺的是哪一卷。
    它在「只拿到首卷」时同样生效（此时拼流根本没启用）：`.001` + `.003` 会报「缺少 `.002`」，
    而不是笼统的「归档不完整」。RAR 的 `.partN.rar` 走同一套判据（看同族卷号是否连续）。
    这项检查在打开归档**之前**执行，因此「条目数大于 0 的分卷残缺」也能被拦住——
@@ -858,7 +865,7 @@ header 加密分支判密码只有一句话：`Open` 是否返回 `S_OK`。于�
   handler 都会按自己的规则去请求 `X.r00` 并失败，然后只用首卷里读到的条目（`FileCount = 1`）。
   差别只在信息量——拼流时 `VolumeCount` 与磁盘占用是准确的（3 卷 / 51 KB），
   不拼流时只剩首卷的大小（17 KB，会让人以为整个包就这么大，耗时估算也会偏小）。
-  这条差异只对**被改名的** RAR 成立：标准命名的 `.partN.rar` 由 `ResolveVolumes` 按同族卷号求和，
+  这条差异只对**被改名的** RAR 成立：标准命名的 `.partN.rar` 由 `VolumeSet.Resolve` 按同族卷号求和，
   分卷数与磁盘占用本来就是准的。
 
 既然测密能力一样，就选信息更准的那个：**统一拼流，不按格式分叉**。

@@ -1,14 +1,17 @@
-namespace ArchivePasswordTestTool.Proof
+namespace ArchivePasswordTestTool
 {
     /// <summary>
-    /// 把多个分卷文件拼成<b>一条逻辑流</b>的只读视图（§3.1：按逻辑流顺序读取，不按物理卷分别算）。
+    /// 把多个分卷文件拼成<b>一条逻辑流</b>的只读视图：按逻辑流顺序读取，不按物理卷分别算。
     /// <para>
     /// 为什么必须拼：分卷把一个归档的头部与数据流切在卷边界上，
-    /// 单独读第一卷会让 <c>sample</c> 被截断、<c>header</c> 不完整，算出的 id 与完整归档不同。
-    /// 「同一份归档无论怎么切卷都得到同一个 id」是协议的基本性质。
+    /// 单独读第一卷会让样本被截断、头不完整，算出的 id 与完整归档不同，
+    /// 7z / ZIP 的起始头声明的总长也只在拼起来的流上才有意义。
+    /// 「同一份归档无论怎么切卷都得到同一个结果」是这条流的基本性质。
     /// </para>
     /// <para>
-    /// 只实现提取材料需要的随机读（<c>Seek</c> + <c>Read</c>），不做写、不做异步。
+    /// 只实现随机读（<c>Seek</c> + <c>Read</c>），不做写、不做异步。
+    /// 放在 <c>Formats/</c> 而不是 <c>Proof/</c>：归档打开、hash 导出、材料提取三处都要用它，
+    /// 它不属于在线共享这一个业务。
     /// </para>
     /// </summary>
     internal sealed class LogicalFileStream : Stream

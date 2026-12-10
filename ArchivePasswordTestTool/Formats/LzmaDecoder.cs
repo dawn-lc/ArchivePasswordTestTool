@@ -1,4 +1,4 @@
-namespace ArchivePasswordTestTool.Proof
+namespace ArchivePasswordTestTool
 {
     /// <summary>
     /// LZMA1 原始流解码器，<b>只用于展开 7z 的编码头</b>（几 KB），不解包归档数据。
@@ -8,7 +8,7 @@ namespace ArchivePasswordTestTool.Proof
     /// 也就无法派生密钥去验证密码——这是「多文件 7z 不支持」的唯一原因。
     /// </para>
     /// <para>
-    /// 头部是<b>未加密</b>的，所以展开它不需要密码，材料仍然与密码无关（§2 第 4 条）。
+    /// 头部是<b>未加密</b>的，所以展开它不需要密码，材料仍然与密码无关。
     /// 单文件 7z 的头是明文，不需要走这里；<c>-mhe</c> 的头是密文，展开它需要密码，
     /// 因此那条路仍然只提交密文（否则材料就变成密码相关了）。
     /// </para>

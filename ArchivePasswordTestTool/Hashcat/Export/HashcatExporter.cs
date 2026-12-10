@@ -1,5 +1,3 @@
-using ArchivePasswordTestTool.Proof;
-
 namespace ArchivePasswordTestTool.Hashcat
 {
     /// <summary>
