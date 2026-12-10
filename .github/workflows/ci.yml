@@ -19,14 +19,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# 构建供应链版本：固定而非跟 latest。
-# 跟随 latest 时，同一 commit 的两次构建可能拿到不同的 7z.dll / UPX，产物不可重现；
-# 上游发新版也会在没有任何代码变更的情况下改变产物大小与哈希。
-# 升级方式：改这里两个值（同时会让 tools 缓存失效，下次重新下载）。
+# 构建供应链版本：跟随上游 latest。
+# 之所以不再固定：本项目自己就是上游的被动用户，追着改常量只会让「升级」变成一件要记得做的手工活；
+# 真正需要的可追溯性改由构建现场落盘得到（dist/tool-versions.txt → 发布说明）。
+# 需要排查可疑的上游变更时，仍可用 -p:SevenZipVersion=... 等参数固定版本。
 env:
-  SEVEN_ZIP_VERSION: '26.05'
-  UPX_VERSION: '5.2.1'
-  RESVG_VERSION: '0.49.0'
+  SEVEN_ZIP_VERSION: 'latest'
+  UPX_VERSION: 'latest'
+  RESVG_VERSION: 'latest'
 
 permissions:
   contents: read
@@ -56,7 +56,8 @@ jobs:
       # tools\ 被 .gitignore 排除（7z.dll / upx.exe 不入库），所以缓存要显式做。
       # 不缓存的话每个 job 都要重新下载 7zr.exe + 7-Zip 安装包 + UPX 发行包，
       # 网络抖动就直接变成一次构建失败（本仓库碰过多次间歇性 TLS 断连）。
-      # key 里带版本：升级版本时自然失效，不会拿到旧版本的缓存。
+      # key 里带版本值：固定版本时升级即失效；跟随 latest 时缓存命中就代表「沿用上次探测到的版本」，
+      # 实际使用的版本会写进 dist/tool-versions.txt，不会变成不可追溯的未知。
       - name: Cache build tools
         uses: actions/cache@v6
         with:

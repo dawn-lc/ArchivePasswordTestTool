@@ -19,12 +19,13 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# 构建供应链版本：固定而非跟 latest，保证同一个 tag 重跑得到同一份产物。
-# 与 ci.yml 必须保持一致，否则「CI 验过的」与「发出去的」可能不是同一种构建。
+# 构建供应链版本：与 ci.yml 一致，跟随上游 latest。
+# 「这个 tag 是用哪一版工具做的」不靠这里的常量，而靠构建现场落盘的 dist/tool-versions.txt，
+# 由下面的 Create Release 写进 Release 说明——发布信息才是这类事实的最终去处。
 env:
-  SEVEN_ZIP_VERSION: '26.05'
-  UPX_VERSION: '5.2.1'
-  RESVG_VERSION: '0.49.0'
+  SEVEN_ZIP_VERSION: 'latest'
+  UPX_VERSION: 'latest'
+  RESVG_VERSION: 'latest'
 
 permissions:
   contents: write
@@ -54,29 +55,16 @@ jobs:
           cache-dependency-path: '**/*.csproj'
 
       # tag 就是版本号的唯一真相源：解析出 x.y.z 与类型后注入构建，源码里不需要改任何东西。
-      # 必须校验为三段纯数字——Upgrade.IsNewerVersion 在段数与线上 tag 不一致时
-      # 会直接判定为「无更新」，属于静默失效，宁可在这里硬失败
+      # 解析与校验在 build/ci/CiTasks.cs 里（三段纯数字是硬要求：Upgrade.IsNewerVersion 在段数
+      # 与线上 tag 不一致时会直接判定为「无更新」，属于静默失效，宁可在这里硬失败）。
+      #
+      # 输入走环境变量而不是命令行参数：workflow_dispatch 的输入在其它事件下是空字符串，
+      # 而空字符串作为参数经 shell 传递时会被直接丢掉（本机 pwsh 实测），报出来的是无关的「参数个数不对」。
       - name: Resolve release tag
         shell: pwsh
-        run: |
-          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
-          if ([string]::IsNullOrWhiteSpace($tag)) { throw '无法确定发布 tag。' }
-
-          $core = ($tag -replace '^[vV]', '')
-          $parts = $core -split '-', 2
-          $version = $parts[0]
-          $versionType = if ($parts.Count -gt 1) { $parts[1] } else { 'Release' }
-
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "tag '$tag' 的版本号 '$version' 不是三段 x.y.z，更新检查将无法正确比较新旧版本。"
-          }
-
-          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "APP_VERSION_TYPE=$versionType" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-          Write-Host "发布 tag：$tag"
-          Write-Host "注入版本：$version-$versionType"
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
+        run: dotnet run build/ci/CiTasks.cs -- resolve-tag
 
       # tools\ 被 .gitignore 排除（7z.dll / upx.exe 不入库），所以缓存要显式做。
       # 不缓存的话每个 job 都要重新下载 7zr.exe + 7-Zip 安装包 + UPX 发行包，
@@ -118,32 +106,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # 发布动作在 build/ci/CiTasks.cs 的 publish-release 里：它读 RELEASE_TAG（上一步写进 GITHUB_ENV）
+      # 与 GITHUB_REPOSITORY，校验产物与工具版本清单，再调 gh 创建或覆盖 Release。
+      # 这些判断（路径、清单格式、幂等分支）放在 shell 里只能靠 review 保证，放在 C# 里至少能编译期检查。
       - name: Create or update GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = $env:RELEASE_TAG
-
-          # **只发 AOT 这一个 exe**。Upgrade.MainAsset 取「第一个 .exe 资产」，
-          # 两个 .exe 会让自更新在两种形态间不确定地切换（用户装的是不压缩版，
-          # 更新后变成 UPX 版，或反之），因此 Release 永远只挂一个 exe。
-          # 该文件已由 build-verify 的 Smoke test published binaries 验收过（单文件、UPX 已压缩、
-          # 内嵌 7z.dll 可用、版本号等于注入值），此处不重复断言，只确认路径取对了。
-          $exe = 'dist\aot\ArchivePasswordTestTool.exe'
-          if (-not (Test-Path $exe)) { throw "发布产物不存在：$exe" }
-          Write-Host "发布产物：$exe（$((Get-Item $exe).Length) 字节）"
-
-          $repo = '${{ github.repository }}'
-
-          # 幂等：Release 已存在（重跑工作流）时覆盖上传，不新建
-          gh release view $tag --repo $repo 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag 已存在，覆盖上传产物。"
-            gh release upload $tag $exe --repo $repo --clobber
-          } else {
-            gh release create $tag $exe --repo $repo --title $tag --generate-notes --verify-tag
-          }
-          if ($LASTEXITCODE -ne 0) { throw "发布失败（exit $LASTEXITCODE）。" }
-
-          Write-Host "已发布：https://github.com/$repo/releases/tag/$tag"
+        run: dotnet run build/ci/CiTasks.cs -- publish-release

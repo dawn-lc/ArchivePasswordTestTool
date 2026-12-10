@@ -215,13 +215,14 @@ AOT 需装有 MSVC 链接器（Visual Studio「使用 C++ 的桌面开发」）�
 
 **7z.dll 自动内嵌**：首次构建会从 7-Zip 官方 GitHub 发布点（`github.com/ip7z/7zip`，即
 7-zip.org 下载页指向的仓库）取最新版，缓存到 `tools\7zip\` 并编进程序集。缺网也能构建
-（只是不内嵌，运行时回退到「需自行安装 7-Zip」）。固定版本用 `-p:SevenZipVersion=26.05`，
+（只是不内嵌，运行时回退到「需自行安装 7-Zip」）。CI 与发布每次都核对上游最新版（`-p:SevenZipVersion=latest`），
+实际使用的版本会写进发布说明的「构建工具」表格；排查时可临时用 `-p:SevenZipVersion=26.05` 固定。
 关闭内嵌用 `-p:EnableEmbeddedSevenZip=false`；CI 与发布额外传 `-p:RequireEmbeddedSevenZip=true`
 让「拿不到 dll」变成构建失败，而不是静默产出不自包含的包。
 
 **UPX 默认开启**：把 UPX 发行包里的 `upx.exe` 放到 `tools\upx\` 即可（或用 `-p:UpxPath=...`），
 之后每次 AOT 发布都会自动压缩；没放则打警告并跳过（产物约 11.9 MB 未压缩）。
-`-p:EnableUpx=false` 可显式关闭。
+`-p:EnableUpx=false` 可显式关闭。CI 与发布跟随上游最新版，实际使用的版本会写进发布说明。
 
 **程序图标需要 resvg**：`build\AppIcon.svg` 由 [resvg](https://github.com/linebender/resvg)
 渲染成各尺寸 PNG 再打包成 ICO。首次构建会自动下载 win-x64 版并缓存到 `tools\resvg\`

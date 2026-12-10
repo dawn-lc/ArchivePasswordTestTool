@@ -1188,7 +1188,11 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `MultiProcessBatchSizeTests`                                 | 每个工作进程至少分到一批活                                                                           |
 | `MultiProcessFailureTests`                                   | 残留批次判定（取消中不算）、补测循环在报错之前、单批结果未知只重投不打断其它进程                     |
 | `TerminalCleanupTests`                                       | 只有 `Ui.ExitAfterCleanup` 能调 `Environment.Exit`；它先回主屏再还标题；各强制退出点都走它             |
-| `WorkflowActionTests`                                        | 工作流里官方 action 不低于 node24 主版本；`ci.yml` 与 `release.yml` 的版本完全一致                     |
+| `WorkflowActionTests`                                        | 工作流里官方 action 不低于 node24 主版本；两条工作流的 action 版本与工具版本策略一致；CI 逻辑不得写回 YAML 内联 shell；每个 `CiTasks` 子命令既被调用又有实现 |
+| `MixedResultArchiveTests`                                    | 一个条目完好、另一个损坏的多条目归档：完好密码能被找到，但损坏条目不得被报成「密码正确」 |
+| `InvariantTests`                                             | 工作进程数上限、字典游标并发唯一、去重与顺序、批次尺寸公式、Flag 大小写不敏感、重定向白名单、明文传输告警、更新包要侧车摘要 |
+| `DownloadWiringTests`                                        | 下载路径真的把 `restrictToGitHubHosts` 绑到 `useEmptySni`；自动替换/自动安装只能经 `GitHubDownloadPolicy` 判定 |
+| `DiagnosticWiringTests`                                      | 完全加密提示只在 `Runner` 发一次；`Planner` 不写控制台（它会被调用两次）                              |
 | `DictionaryEncodingTests`                                    | 字典编码探测（非 UTF-8/UTF-8/BOM/截断尾字符）与真实密码可读性                                             |
 | `ResultsWriterTests`                                         | 结果文件密码行三态；保存询问按"已探测"而非"已加密"守卫                                               |
 | `EmbeddedSevenZipTests`                                      | 内嵌 `7z.dll` / 许可证存在性、提取落地尺寸、缓存复用、并发提取不互相踩踏                             |
@@ -1410,6 +1414,7 @@ csproj 里的 `EnsureResvgToolTask` / `EnsureUpxToolTask` / `EnsureSevenZipDllTa
 
 - `build/` 在仓库根，**不在任何项目的 `**/\*.cs` 通配范围内**，不会被编进程序集（`dotnet msbuild -getItem:Compile`可验证）。因为这些文件被多个`UsingTask`引用，所以没有 namespace ——`RoslynCodeTaskFactory`按`TaskName` 全名匹配类型。
 - `RoslynCodeTaskFactory` 的编译参考集较旧：没有 `ProcessStartInfo.ArgumentList`（只能手工拼 `Arguments` 并自行加引号，见 `BuildTaskHelpers.Quote`），也缺部分 .NET Core 后才有的 API。
+- `build/ci/CiTasks.cs` 同目录但不是 MSBuild 任务，而是 CI 脚本（文件级应用，用 `dotnet run` 执行）。它不参与构建，见「持续集成与发布 → CI 逻辑放在 `build/ci/CiTasks.cs`」。
 
 ### Native AOT
 
@@ -1464,7 +1469,7 @@ AOT 产物没有 apphost / bundle 概念，COM 与资源两条链路都需要专
 
 | 参数                              | 作用                                                |
 | --------------------------------- | --------------------------------------------------- |
-| `-p:SevenZipVersion=26.05`        | 固定版本（产物可重现，CI 推荐）                     |
+| `-p:SevenZipVersion=26.05`        | 固定版本（只在排查可疑的上游变更时用；默认跟随最新） |
 | `-p:SevenZipForceUpdate=true`     | 忽略缓存重新探测最新版                              |
 | `-p:EnableEmbeddedSevenZip=false` | 不内嵌                                              |
 | `-p:SevenZipAutoDownload=false`   | 禁止下载（本地已有 `tools\7zip\7z.dll` 时仍会内嵌） |
@@ -1519,8 +1524,8 @@ PE 映射和导入修复，风险远高于收益。落地成文件还带来两�
 ### 已知不足
 
 7-Zip 官方**不提供**发布包的 GPG 签名或独立哈希列表（release 正文只有更新日志），
-因此构建期下载只依赖 HTTPS 传输安全，没有密码学级来源校验。要更稳就在 CI 里
-固定版本并缓存审核过的 `tools\7zip\`。
+因此构建期下载只依赖 HTTPS 传输安全，没有密码学级来源校验。真要逐版审核，可以临时用
+`-p:SevenZipVersion=...` 固定版本并缓存审核过的 `tools\7zip\`。
 
 > 取证坑：想用 SourceForge 交叉对比哈希是**无效**的——`sourceforge.net/.../download`、
 > `downloads.sourceforge.net/...`、`master.dl.sourceforge.net/...` 三条路径都返回
@@ -1548,6 +1553,48 @@ CET 位**不在** `OptionalHeader.DllCharacteristics`，而在调试目录
 
 **官方 action 一律用跑 Node.js 24 的主版本**（`checkout` v7、`setup-dotnet` v6、`cache` v6、`upload-artifact` v7）。
 node20 运行时已进入退役流程，落到旧主版本上会先收到弃用告警、之后被强制切换运行时；这一天到来时源码一行没改，流水线却可能挂。这四个版本都要求 runner ≥ `2.327.1`，GitHub 托管 runner 早已满足，自托管 runner 升级前需先确认。界线与「两边必须一致」由 `WorkflowActionTests` 守着——`ci.yml` 与 `release.yml` 混用版本时，「CI 验过的」就不再等于「发布出去的」，与构建工具版本是同一条理由。
+
+### CI 逻辑放在 `build/ci/CiTasks.cs`，YAML 只留 `dotnet` 命令
+
+规则很硬：**工作流里带判断、解析或断言的步骤，一律写成 C# 脚本的子命令**；YAML 里只剩 `dotnet build/test/publish/run` 这类单命令。
+
+理由不是风格：
+
+- YAML 内联 shell 没有语法高亮、补全、重构和编译期检查，是仓库里唯一「只能靠 review 保证正确」的代码；
+- pwsh 的字符串 / 数组 / 引号语义是持续的踩坑来源，且这些坑都**不会报错**，只会给出错误结论：空字符串参数经 shell 传递会被直接丢掉（`resolve-tag` 最初就写成三个位置参数，本机实测第二个参数消失）、`*>` 重定向默认写 UTF-16LE、`@($a) + @($b)` 会拼成新数组、正则捕获组藏在 `$Matches` 里；
+- CI 恰恰是**错了要等推送后才知道**的地方，代价最高。
+
+脚本是 .NET 10 的**文件级应用**，直接 `dotnet run` 执行，不需要 csproj：
+
+```text
+dotnet run build/ci/CiTasks.cs -- test
+dotnet run build/ci/CiTasks.cs -- tool-versions dist/tool-versions.txt
+dotnet run build/ci/CiTasks.cs -- smoke 2.10.1
+dotnet run build/ci/CiTasks.cs -- resolve-tag
+dotnet run build/ci/CiTasks.cs -- publish-release
+```
+
+| 子命令 | 替代了原来的内联 shell | 关键点 |
+| --- | --- | --- |
+| `test` | `Test-Path` 前置检查 + `dotnet test` | 前置检查给出「装 7-Zip」这一条可执行结论；`dotnet test` 不重定向输出，日志实时可见 |
+| `tool-versions` | 逐行正则解析清单 | 校验格式与三个必需键，缺一即失败 |
+| `smoke` | 整段冒烟测试（约 90 行） | 进程超时 + 杀进程树、UTF-8 捕获、失败时附带产物输出；矩阵与断言逻辑不变 |
+| `resolve-tag` | 正则拆 tag 并 `Out-File` 到 `GITHUB_ENV` | 输入走环境变量，见下 |
+| `publish-release` | 拼 Markdown 表格并调 `gh` | 幂等分支、`--generate-notes` 保留、说明只补不覆盖 |
+
+三个刻意的设计决定：
+
+1. **只有一个文件**。文件级应用之间不能共享代码，而「跑子进程 / 断言失败 / 报错格式化」每个子命令都要用；复制成五份正是本项目最忌讳的「改一处漏一处」。这与 `build/BuildTasks.cs` 让三个 MSBuild 任务共用一份辅助代码是同一个取舍。
+2. **`resolve-tag` / `publish-release` 的输入全部来自环境变量**（`GITHUB_EVENT_NAME`、`GITHUB_REF_NAME`、`RELEASE_TAG_INPUT`、`RELEASE_TAG`、`GITHUB_REPOSITORY`），不用位置参数。原因是空字符串作为命令行参数会被 shell 丢掉，最后报出来的是「参数个数不对」这种与真实原因无关的信息。
+3. **不设置 `Console.OutputEncoding`**。输出被重定向时 .NET 默认就是 UTF-8；附着到 cp936 控制台时强制 UTF-8 反而会打出乱码。
+
+脚本位于仓库根的 `build/` 下，不在任何项目的编译范围内（两个项目各自只扫自己目录），因此不会进入产物——`CiScriptStaysOutsideProductCompilation` 守着这条。`CiLogicLivesInCSharpScriptsNotInlineShell` 用黑名单（`$LASTEXITCODE`、`Out-File`、`Get-Content`、`Write-Host`、`Test-Path`、`Where-Object`、`Join-Path`、`$Matches`、`Remove-Item`、`$env:GITHUB_`）拦住「逻辑又写回 YAML」，`EveryCiSubcommandIsBothWiredAndImplemented` 保证每个子命令既被调用又有实现。
+
+本地也能跑全部子命令（`smoke` 需要先 publish 出两种形态，`publish-release` 需要 `GH_TOKEN`）：
+
+```text
+dotnet run build/ci/CiTasks.cs -- smoke 2.10.1
+```
 
 发布新版本只需打 tag（版本号由 tag 注入，不需要改源码）：
 
@@ -1580,9 +1627,9 @@ git push origin 2.1.0-Release
   砍掉这一步等于放弃对该形态的回归保护（用户仍可自行用 pubxml 构建）
 - AOT 没有 bundle 自解压步骤，旧版 Windows 上受 CET / 安全软件干扰的概率更低
 
-### CI 的三条硬门禁
+### CI 的四条硬门禁
 
-这三条都是「漏了以后本地/CI 全绿但产物是坏的」的典型，因此必须显式断言：
+这四条都是「漏了以后本地/CI 全绿但产物是坏的」的典型，因此必须显式断言：
 
 1. **`-p:RequireEmbeddedSevenZip=true`**：内嵌 7z.dll 拿不到时**构建失败**而不是警告。
    本地默认仍是警告（缺网也能开发），但 CI 上必须严格——否则下载失败只会产生一条 warning，
@@ -1594,6 +1641,9 @@ git push origin 2.1.0-Release
 3. **UPX 必须真的压缩过**：直接问 `upx -l <exe>` 退出码，而不是比对体积阈值
    （阈值会随 .NET 版本漂移）。压缩器没跑时产物仍能运行，只有体积变成 11 MB——
    光看「能跑通」测不出来。
+4. **工具版本清单必须存在且非空**（`Report build tool versions`）：它是发布说明里
+   唯一记录「这份产物用了哪一版 7-Zip / UPX / resvg」的数据源（见下）。文件缺失或内容
+   不成 `key=value` 时直接失败。
 
 ### 冒烟测试矩阵（一份断言，两种形态）
 
@@ -1613,9 +1663,22 @@ git push origin 2.1.0-Release
 - 形态专属检查单独做：两种形态都必须是单文件（语言资源已内嵌），且 **AOT** 还必须被 UPX 压缩过
   （单文件形态不能用 UPX，见上文“单文件形态不用 UPX”）。
 
-另外构建期依赖版本在 `ci.yml` / `release.yml` 的 `env` 里**固定**（`SEVEN_ZIP_VERSION`、
-`UPX_VERSION`）而不是跟 latest：同一 commit 两次构建要能拿到同一份 7z.dll 与 UPX，
-否则产物不可重现。改版本即触发 `actions/cache` 的 key 变化，下次重新下载。
+另外 `ci.yml` / `release.yml` 的 `env` 里三个工具版本都是 `latest`，**不固定**：这三个工具都是纯构建手段（解包、压缩、栅格化图标），不参与运行期逻辑，追着上游改常量只会让升级变成一件要记得做的手工活。
+
+`latest` 与「不传版本」在构建期是两个不同语义：
+
+| `RequestedVersion` | 行为 |
+| --- | --- |
+| 未指定 | 有缓存就用缓存，**不联网**（离线也能构建，日常开发默认走这条） |
+| `latest` | 有缓存也去读一次 `releases/latest` 的 302（**只读重定向，不下载**），版本落后才重新获取 |
+| `x.y.z` | 版本必须一致，不同就重新获取（排查可疑的上游变更时用） |
+
+探测失败（TLS 抖动、限流）不会让构建失败，只是沿用缓存并记一条日志——「跟随最新」是策略选择，不该把一个可用的本地缓存变成构建失败。核心实现是 `BuildTaskHelpers.CacheIsCurrent`，三个工具任务共用。
+
+跟随 latest 的代价是「同一 commit 两次构建可能不同」，所以可追溯性改为**构建现场落盘**：AOT 发布时 `WriteToolVersions` target 把实际解析到的版本写成 `dist/tool-versions.txt`（`-p:ToolVersionsFile=...` 指定路径，不指定就不生成），CI 把这份清单打到日志并作为门禁，Release 再把它拼进发布说明的「构建工具」表格。
+
+要点：**不能写进 `$(PublishDir)`**——CI 会断言发布目录里只有单个 exe；**版本来不得自 `env`**——`env` 里的 `latest` 只表示策略，不是实际使用的版本。
+
 
 ## 编码约定
 

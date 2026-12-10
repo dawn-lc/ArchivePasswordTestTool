@@ -30,6 +30,9 @@ inputs:
 runs:
   using: composite
   steps:
+    # 这里每个 `run:` 都只是一条 dotnet 命令；`shell: pwsh` 仅仅是在 Windows runner 上执行这条命令的宿主。
+    # 凡是带判断 / 解析 / 断言的步骤都调 build/ci/CiTasks.cs：YAML 内联 shell 没有语法高亮与编译期检查，
+    # 字符串与空参数语义又是持续的踩坑来源，而它是本项目唯一「人只能靠 review 保证正确」的代码。
     - name: Restore
       shell: pwsh
       run: dotnet restore ArchivePasswordTestTool.sln
@@ -54,19 +57,12 @@ runs:
         -p:ResvgVersion=${{ inputs.resvgVersion }}
         -p:RequireEmbeddedSevenZip=true
 
+    # 测试样本由 TestDataFixture 现场生成（TestData 不入库），唯一的外部依赖是 7-Zip CLI；
+    # RAR 系样本由纯托管写入器合成，不需要 WinRAR（托管 runner 上本来就没有，它也是闭源付费软件）。
+    # 前置检查在脚本里做：给出一句「装 7-Zip」的可执行结论，而不是让几十个用例各抛一次同样的异常。
     - name: Test
       shell: pwsh
-      run: |
-        # 测试样本由 TestDataFixture 现场生成（TestData 不入库），唯一的外部依赖是 7-Zip CLI。
-        # RAR 系样本（RAR4 + RAR5）由纯托管写入器合成，不需要 WinRAR——
-        # 托管 runner 镜像里本来就没有它，而 WinRAR 是闭源付费软件，也不适合装到 CI。
-        if (-not (Test-Path 'C:\Program Files\7-Zip\7z.exe')) {
-          throw '未找到 7-Zip CLI，测试样本无法生成。'
-        }
-
-        dotnet test ArchivePasswordTestTool.Tests\ArchivePasswordTestTool.Tests.csproj `
-          -c Release --no-build `
-          --logger "trx;LogFileName=test-results.trx"
+      run: dotnet run build/ci/CiTasks.cs -- test
 
     # 形态 A（兼容形态，不对外发布，但必须保持可用）：单文件 + 裁剪 + bundle。
     # 保留这一步的理由：PublishTrimmed 与内置 COM 互操作的坑只在裁剪路径暴露，
@@ -102,114 +98,40 @@ runs:
     #   ② 单文件 host 需按原始布局从磁盘读自身来解 bundle，旧版 Windows 上
     #      更容易被 CET/安全软件干扰（见 docs/DEVELOPMENT.md「旧版 Windows 兼容」）；
     #   ③ AOT 没有 bundle 自解压步骤，也不依赖 .NET 运行时。
+    # 工具版本跟随上游 latest，产物里查不出来，只能由构建现场落盘（csproj 的 WriteToolVersions target）。
+    # 发布流程要用它写 Release 说明，CI 也用同一份文件作为「版本确实被解析过」的门禁。
+    #
+    # -p:ToolVersionsFile 必须给绝对路径：MSBuild 属性里的相对路径按项目目录解析（会落到 ArchivePasswordTestTool\dist\），
+    # 而只有 dotnet CLI 的 -o 是按当前目录解析的。
     - name: Publish Native AOT
       shell: pwsh
       env:
         GH_TOKEN: ${{ github.token }}
-      run: |
-        $out = Join-Path $env:GITHUB_WORKSPACE 'dist\aot'
-        dotnet publish ArchivePasswordTestTool\ArchivePasswordTestTool.csproj `
-          -c Release `
-          -p:PublishProfile=Properties\PublishProfiles\win-x64-aot.pubxml `
-          -p:AppVersion=${{ inputs.appVersion }} `
-          -p:AppVersionType=${{ inputs.appVersionType }} `
-          -p:SevenZipVersion=${{ inputs.sevenZipVersion }} `
-          -p:UpxVersion=${{ inputs.upxVersion }} `
-          -p:ResvgVersion=${{ inputs.resvgVersion }} `
-          -p:RequireEmbeddedSevenZip=true `
-          -o $out
-        if ($LASTEXITCODE -ne 0) { throw "AOT 发布失败（exit $LASTEXITCODE）。" }
+      run: >
+        dotnet publish ArchivePasswordTestTool\ArchivePasswordTestTool.csproj
+        -c Release
+        -p:PublishProfile=Properties\PublishProfiles\win-x64-aot.pubxml
+        -p:AppVersion=${{ inputs.appVersion }}
+        -p:AppVersionType=${{ inputs.appVersionType }}
+        -p:SevenZipVersion=${{ inputs.sevenZipVersion }}
+        -p:UpxVersion=${{ inputs.upxVersion }}
+        -p:ResvgVersion=${{ inputs.resvgVersion }}
+        -p:RequireEmbeddedSevenZip=true
+        -p:ToolVersionsFile=${{ github.workspace }}\dist\tool-versions.txt
+        -o dist\aot
 
-    # 两种形态的冒烟测试合并成一步。
-    # 为什么合并：退出码 / 密码 / 版本号 / 内嵌 dll 这四项断言在两种形态上完全一致，
-    # 各写一份就是「改一处漏一处」——版本号断言曾只在单文件那份里，AOT 那份是后来补的。
+    # 文件缺失或为空说明版本落盘链路被改坏了，而它正是 Release 说明的唯一数据源。
+    - name: Report build tool versions
+      shell: pwsh
+      run: dotnet run build/ci/CiTasks.cs -- tool-versions dist/tool-versions.txt
+
+    # 两种形态的冒烟测试合并成一步。为什么合并：退出码 / 密码 / 版本号 / 内嵌 dll 这四项断言
+    # 在两种形态上完全一致，各写一份就是「改一处漏一处」——版本号断言曾只在单文件那份里，
+    # AOT 那份是后来补的。裁剪与内置 COM 的问题只在 publish 路径暴露（历史上 PublishTrimmed
+    # 曾两次打断 COM 初始化），普通 build 与 E2E 都覆盖不到，故必须对产物本身做真实解密。
     #
-    # 覆盖矩阵 {单文件, AOT} × {默认路径, 强制内嵌}：
-    #   · 默认路径覆盖绝大多数用户（装了 7-Zip）；
-    #   · 强制内嵌覆盖「下载单个 exe 即可用」——runner 上装了 7-Zip，默认路径永远走
-    #     「已安装」分支，内嵌资源在不在产物里根本测不到，所以这条才是回归门禁。
-    #
-    # 裁剪与内置 COM 的问题只在 publish 路径暴露（历史上 PublishTrimmed 曾两次打断
-    # COM 初始化），普通 build 与 E2E 都覆盖不到，故必须对产物本身做真实解密。
+    # 具体断言在 build/ci/CiTasks.cs 的 smoke 子命令里：进程调用、超时、UTF-8 解码、断言失败时
+    # 附带产物输出，这些在 shell 里要么写不出（超时 + 进程树清理），要么只能靠肉眼 review。
     - name: Smoke test published binaries
       shell: pwsh
-      env:
-        APTT_NO_UPGRADE_CHECK: '1'
-      run: |
-        $expected = '${{ inputs.appVersion }}'
-        $products = @(
-          @{ Form = '单文件'; Path = 'ArchivePasswordTestTool\bin\Release\net10.0\win-x64\publish\ArchivePasswordTestTool.exe' },
-          @{ Form = 'AOT';    Path = (Join-Path $env:GITHUB_WORKSPACE 'dist\aot\ArchivePasswordTestTool.exe') }
-        )
-
-        foreach ($product in $products) {
-          if (-not (Test-Path $product.Path)) {
-            throw "[$($product.Form)] 发布产物不存在：$($product.Path)"
-          }
-
-          # 两种形态都必须是单文件：语言资源已内嵌进主程序集，
-          # AOT 也不能额外留下 ILCompiler 的 35 MB pdb。
-          $files = @(Get-ChildItem (Split-Path $product.Path) -File)
-          if ($files.Count -ne 1) {
-            throw "[$($product.Form)] 产物目录应为单文件，实际 $($files.Count) 个：`n$($files.Name -join "`n")"
-          }
-        }
-
-        # 只有 AOT 能 UPX（单文件 host 按烧录偏移读自身，改写布局即失败，见开发文档）。
-        # 直接问 UPX 本身是唯一确定的判据：体积阈值会随 .NET 版本漂移，
-        # 而未压缩的产物照样能正常运行，只看「跑得通」测不出压缩器没跑。
-        $aotExe = $products[1].Path
-        $upx = 'tools\upx\upx.exe'
-        if (-not (Test-Path $upx)) {
-          throw "未找到 $upx —— UPX 未获取到，AOT 产物是未压缩的（$((Get-Item $aotExe).Length) 字节）。"
-        }
-        $null = & $upx -l $aotExe 2>&1
-        if ($LASTEXITCODE -ne 0) {
-          throw "AOT 产物未经 UPX 压缩（$((Get-Item $aotExe).Length) 字节）：UPX 未识别该文件。"
-        }
-
-        function Test-Product {
-          param([string] $Exe, [string] $Form, [bool] $ForceEmbedded)
-
-          if ($ForceEmbedded) {
-            # 必须先清缓存：否则命中的是上次解压出来的文件，证明不了「资源在产物里」
-            $native = Join-Path $env:LOCALAPPDATA 'ArchivePasswordTestTool\native'
-            Remove-Item $native -Recurse -Force -ErrorAction SilentlyContinue
-            $env:APTT_FORCE_EMBEDDED_7Z = '1'
-          }
-
-          try {
-            # -NoQuery 避免触碰在线服务；判据只用 ASCII 密码，规避控制台编码差异
-            $output = & $Exe -F 'TestData\Secret.7z' -D 'TestData\PasswordDictionary.txt' -NoQuery 2>&1 | Out-String
-            $code = $LASTEXITCODE
-          } finally {
-            if ($ForceEmbedded) { Remove-Item Env:\APTT_FORCE_EMBEDDED_7Z -ErrorAction SilentlyContinue }
-          }
-
-          $pathLabel = if ($ForceEmbedded) { '内嵌 7z.dll' } else { '默认路径' }
-          $label = "$Form / $pathLabel"
-
-          if ($code -ne 0) { throw "[$label] 执行失败（exit $code）：`n$output" }
-          if ($output -notmatch 'Correct123!') { throw "[$label] 未输出预期密码：`n$output" }
-
-          # 版本号来自程序集元数据的反射读取（Program.ResolveMetadata）。裁剪或 AOT 若把
-          # AssemblyMetadataAttribute 移除，版本会静默回退为 0.0.0 并连带关闭更新检查，
-          # 单元测试跑的是未裁剪的 apphost，覆盖不到这一点 —— 只能在这里断言。
-          if ($output -notmatch [regex]::Escape("v$expected")) {
-            throw "[$label] 版本号不是注入值 v$expected（元数据可能在裁剪/AOT 中丢失）：`n$output"
-          }
-
-          if ($ForceEmbedded) {
-            $dll = Join-Path $env:LOCALAPPDATA 'ArchivePasswordTestTool\native\7z.dll'
-            if (-not (Test-Path $dll)) { throw "[$label] 内嵌 7z.dll 未落地：$dll" }
-          }
-
-          Write-Host "[$label] 通过：解出预期密码，版本 v$expected，大小 $((Get-Item $Exe).Length) 字节。"
-        }
-
-        foreach ($product in $products) {
-          Test-Product -Exe $product.Path -Form $product.Form -ForceEmbedded $false
-          Test-Product -Exe $product.Path -Form $product.Form -ForceEmbedded $true
-        }
-
-        Write-Host '两种发布形态全部通过：单文件、内嵌 7z.dll 可用、版本号等于注入值、AOT 已被 UPX 压缩。'
+      run: dotnet run build/ci/CiTasks.cs -- smoke ${{ inputs.appVersion }}

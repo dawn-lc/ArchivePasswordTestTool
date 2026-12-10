@@ -441,6 +441,84 @@ public static class BuildTaskHelpers
                && !pinned.Equals("latest", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 是否显式要求跟随上游最新（<c>-p:XxxVersion=latest</c>）。
+    /// <para>
+    /// 与「未指定版本」区分开是有意的：未指定时把本地缓存视为最新（离线也能构建，
+    /// 且不会每次构建都联网），显式写 latest 才去核对上游。CI 与发布写 latest，本地不写。
+    /// </para>
+    /// </summary>
+    public static bool WantsLatest(string requestedVersion)
+    {
+        return !string.IsNullOrWhiteSpace(requestedVersion)
+               && requestedVersion.Trim().Equals("latest", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 探测上游最新版本；失败返回 <c>null</c> 让调用方沿用缓存。
+    /// 「跟随最新」是策略选择，不该因为一次 TLS 抖动就把可用的本地缓存变成构建失败。
+    /// </summary>
+    public static string TryResolveLatestVersion(string releasesLatestUrl, Action<string> log)
+    {
+        try
+        {
+            return ResolveLatestVersion(releasesLatestUrl, log);
+        }
+        catch (Exception ex)
+        {
+            if (log != null)
+            {
+                log("无法探测上游最新版本（" + Describe(ex) + "），沿用本地缓存。");
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 判断本地缓存还能不能用。
+    /// <list type="bullet">
+    /// <item>固定版本：版本号必须一致；</item>
+    /// <item>显式 latest：向上游核对一次（只读 302 的 Location，不下载），落后就重新获取；</item>
+    /// <item>未指定版本：视为最新，不联网。</item>
+    /// </list>
+    /// </summary>
+    public static bool CacheIsCurrent(string releasesLatestUrl, string requestedVersion, string cachedVersion, Action<string> log)
+    {
+        if (IsPinned(requestedVersion, out string pinned))
+        {
+            if (string.Equals(cachedVersion, pinned, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (log != null)
+            {
+                log("缓存版本 " + (cachedVersion ?? "?") + " 不符合请求的 " + pinned + "，重新获取。");
+            }
+
+            return false;
+        }
+
+        if (!WantsLatest(requestedVersion))
+        {
+            return true;
+        }
+
+        string latest = TryResolveLatestVersion(releasesLatestUrl, log);
+        if (latest == null || string.Equals(cachedVersion, latest, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (log != null)
+        {
+            log("缓存版本 " + (cachedVersion ?? "?") + " 落后于上游 " + latest + "，重新获取。");
+        }
+
+        return false;
+    }
+
     /// <summary>给路径加引号（内联任务没有 ProcessStartInfo.ArgumentList，只能手工拼）</summary>
     public static string Quote(string value)
     {
@@ -542,18 +620,15 @@ public class EnsureResvgToolTask : Task
         string cachedVersion = BuildTaskHelpers.ReadVersionMarker(versionFile);
         bool wantPinned = BuildTaskHelpers.IsPinned(RequestedVersion, out string pinned);
 
-        // 2) 缓存命中（跟随最新时视缓存为最新；固定版本时须一致）
-        if (!ForceUpdate && File.Exists(cachedExe))
+        // 2) 缓存命中（固定版本须一致；显式 latest 时先核对上游是否已发新版）
+        if (!ForceUpdate && File.Exists(cachedExe)
+            && BuildTaskHelpers.CacheIsCurrent(ReleasesLatest, RequestedVersion, cachedVersion,
+                message => Log.LogMessage(MessageImportance.High, message)))
         {
-            if (!wantPinned || string.Equals(cachedVersion, pinned, StringComparison.OrdinalIgnoreCase))
-            {
-                ResultPath = cachedExe;
-                ResolvedVersion = cachedVersion;
-                Log.LogMessage(MessageImportance.High, $"使用已缓存的 resvg {cachedVersion ?? "(版本未知)"}：{cachedExe}");
-                return true;
-            }
-
-            Log.LogMessage(MessageImportance.High, $"缓存版本 {cachedVersion ?? "?"} 不符合请求的 {pinned}，重新获取。");
+            ResultPath = cachedExe;
+            ResolvedVersion = cachedVersion;
+            Log.LogMessage(MessageImportance.High, $"使用已缓存的 resvg {cachedVersion ?? "(版本未知)"}：{cachedExe}");
+            return true;
         }
 
         if (!AutoDownload)
@@ -748,18 +823,15 @@ public class EnsureUpxToolTask : Task
         string cachedVersion = BuildTaskHelpers.ReadVersionMarker(versionFile);
         bool wantPinned = BuildTaskHelpers.IsPinned(RequestedVersion, out string pinned);
 
-        // 2) 缓存命中（跟随最新时视缓存为最新；固定版本时须一致）
-        if (!ForceUpdate && File.Exists(cachedExe))
+        // 2) 缓存命中（固定版本须一致；显式 latest 时先核对上游是否已发新版）
+        if (!ForceUpdate && File.Exists(cachedExe)
+            && BuildTaskHelpers.CacheIsCurrent(ReleasesLatest, RequestedVersion, cachedVersion,
+                message => Log.LogMessage(MessageImportance.High, message)))
         {
-            if (!wantPinned || string.Equals(cachedVersion, pinned, StringComparison.OrdinalIgnoreCase))
-            {
-                ResultPath = cachedExe;
-                ResolvedVersion = cachedVersion;
-                Log.LogMessage(MessageImportance.High, $"使用已缓存的 UPX {cachedVersion ?? "(版本未知)"}：{cachedExe}");
-                return true;
-            }
-
-            Log.LogMessage(MessageImportance.High, $"缓存版本 {cachedVersion ?? "?"} 不符合请求的 {pinned}，重新获取。");
+            ResultPath = cachedExe;
+            ResolvedVersion = cachedVersion;
+            Log.LogMessage(MessageImportance.High, $"使用已缓存的 UPX {cachedVersion ?? "(版本未知)"}：{cachedExe}");
+            return true;
         }
 
         if (!AutoDownload)
@@ -892,17 +964,14 @@ public class EnsureSevenZipDllTask : Task
         string cachedVersion = BuildTaskHelpers.ReadVersionMarker(versionFile);
         bool wantPinned = BuildTaskHelpers.IsPinned(RequestedVersion, out string pinned);
 
-        // 1) 缓存命中
-        if (!ForceUpdate && File.Exists(cachedDll))
+        // 1) 缓存命中（固定版本须一致；显式 latest 时先核对上游是否已发新版）
+        if (!ForceUpdate && File.Exists(cachedDll)
+            && BuildTaskHelpers.CacheIsCurrent(ReleasesLatest, RequestedVersion, cachedVersion,
+                message => Log.LogMessage(MessageImportance.High, message)))
         {
-            if (!wantPinned || string.Equals(cachedVersion, pinned, StringComparison.OrdinalIgnoreCase))
-            {
-                AcceptCache(cachedDll, cachedLicense, cachedVersion,
-                    $"使用已缓存的 7z.dll{(cachedVersion != null ? $"（7-Zip {cachedVersion}）" : string.Empty)}：{cachedDll}");
-                return true;
-            }
-
-            Log.LogMessage(MessageImportance.High, $"缓存版本 {cachedVersion ?? "?"} 不符合请求的 {pinned}，重新获取。");
+            AcceptCache(cachedDll, cachedLicense, cachedVersion,
+                $"使用已缓存的 7z.dll{(cachedVersion != null ? $"（7-Zip {cachedVersion}）" : string.Empty)}：{cachedDll}");
+            return true;
         }
 
         if (!AutoDownload)
