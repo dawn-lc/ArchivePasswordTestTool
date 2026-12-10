@@ -63,8 +63,22 @@ namespace ArchivePasswordTestTool
         /// <param name="archivePath">归档路径</param>
         /// <param name="format">格式 GUID（来自格式检测）</param>
         /// <param name="signatureOffset">签名偏移（来自格式检测）</param>
-        public static ArchiveExtent? Detect(string archivePath, Guid format, long signatureOffset)
+        public static ArchiveExtent? Detect(string archivePath, Guid format, long signatureOffset) =>
+            Detect(archivePath, format, signatureOffset, out _, out _);
+
+        /// <summary>
+        /// 同上，并额外给出「卷集未完」这条正向证据（仅 RAR5 能给出）。
+        /// </summary>
+        /// <param name="requiredEnd">结构声明的数据末尾；0 表示没有截断证据</param>
+        /// <param name="moreVolumes">
+        /// 结构自证「后面还有卷」：走到本卷的结束头且它标着 <c>more volumes</c>。
+        /// 目录里已经没有下一卷时，这就是「分卷不全」的确凿证据；取最后一卷走查才不会误报。
+        /// </param>
+        public static ArchiveExtent? Detect(string archivePath, Guid format, long signatureOffset, out long requiredEnd, out bool moreVolumes)
         {
+            requiredEnd = 0;
+            moreVolumes = false;
+
             if (signatureOffset < 0)
             {
                 return null;
@@ -73,7 +87,7 @@ namespace ArchivePasswordTestTool
             try
             {
                 using var stream = File.OpenRead(archivePath);
-                return Detect(stream, format, signatureOffset);
+                return Detect(stream, format, signatureOffset, out requiredEnd, out moreVolumes);
             }
             catch (Exception)
             {
@@ -86,36 +100,46 @@ namespace ArchivePasswordTestTool
         /// 同上，复用调用方已打开的流（格式检测在扫描时要靠它校验候选，避免重复打开文件）。
         /// 会在流上移动位置，调用方不应依赖调用后的 <c>Position</c>。
         /// </summary>
-        public static ArchiveExtent? Detect(FileStream stream, Guid format, long signatureOffset)
+        public static ArchiveExtent? Detect(Stream stream, Guid format, long signatureOffset) =>
+            Detect(stream, format, signatureOffset, out _, out _);
+
+        /// <summary>
+        /// 在任意可 Seek 的流上探测：分卷归档拼成的逻辑流同样适用——7z / ZIP 的分卷就是
+        /// 「首卷起始头 + 后续卷纯续写」，拼起来才是完整的归档，只看首卷永远算不出结论。
+        /// </summary>
+        public static ArchiveExtent? Detect(Stream stream, Guid format, long signatureOffset, out long requiredEnd, out bool moreVolumes)
         {
+            requiredEnd = 0;
+            moreVolumes = false;
+
             try
             {
-                long fileLength = stream.Length;
+                long available = stream.Length;
 
-                if (signatureOffset < 0 || fileLength <= signatureOffset)
+                if (signatureOffset < 0 || available <= signatureOffset)
                 {
                     return null;
                 }
 
                 if (format == SevenZipGuids.CLSID_CFormat7z)
                 {
-                    return DetectSevenZip(stream, signatureOffset, fileLength);
+                    return DetectSevenZip(stream, signatureOffset, available, out requiredEnd);
                 }
 
                 if (format == SevenZipGuids.CLSID_CFormatZip)
                 {
-                    return DetectZip(stream, signatureOffset, fileLength);
+                    return DetectZip(stream, signatureOffset, available);
                 }
 
                 // RAR5 与 RAR4 在 7-Zip 里是两个不同的 CLSID，但格式检测返回的是同一个家族的 GUID 之一
                 if (format == SevenZipGuids.CLSID_CFormatRar5)
                 {
-                    return DetectRar5(stream, signatureOffset, fileLength);
+                    return DetectRar5(stream, signatureOffset, available, out requiredEnd, out moreVolumes);
                 }
 
                 if (format == SevenZipGuids.CLSID_CFormatRar)
                 {
-                    return DetectRar4(stream, signatureOffset, fileLength);
+                    return DetectRar4(stream, signatureOffset, available, out requiredEnd);
                 }
 
                 return null;
@@ -132,8 +156,10 @@ namespace ArchivePasswordTestTool
         /// 7z 的起始头固定 32 字节，其中 <c>NextHeaderOffset</c>(12..20) 与 <c>NextHeaderSize</c>(20..28)
         /// 都是相对起始头之后的位置计算，因此终点可以直接算出来，不需要读整个文件。
         /// </summary>
-        private static ArchiveExtent? DetectSevenZip(FileStream stream, long start, long fileLength)
+        private static ArchiveExtent? DetectSevenZip(Stream stream, long start, long available, out long requiredEnd)
         {
+            requiredEnd = 0;
+
             Span<byte> header = stackalloc byte[32];
             stream.Position = start;
 
@@ -150,10 +176,21 @@ namespace ArchivePasswordTestTool
             ulong nextHeaderOffset = BinaryPrimitives.ReadUInt64LittleEndian(header[12..]);
             ulong nextHeaderSize = BinaryPrimitives.ReadUInt64LittleEndian(header[20..]);
 
-            // 用无符号运算判断溢出，再与文件长度比较；畸形值一律当作未知
+            // 用无符号运算判断溢出，再与可用字节数比较；畸形值一律当作未知
             ulong end = 32UL + nextHeaderOffset + nextHeaderSize;
-            if (end > (ulong)fileLength || end < 32UL + nextHeaderOffset)
+            if (end < 32UL + nextHeaderOffset)
             {
+                return null;
+            }
+
+            if (end > (ulong)available)
+            {
+                // 起始头是明文且它的两个偏移都是精确值：声明的终点超过实际字节数就是截断的确凿证据
+                if (end <= (ulong)(long.MaxValue - start))
+                {
+                    requiredEnd = start + (long)end;
+                }
+
                 return null;
             }
 
@@ -166,8 +203,10 @@ namespace ArchivePasswordTestTool
         /// RAR4 块头：<c>HEAD_CRC(2) HEAD_TYPE(1) HEAD_FLAGS(2) HEAD_SIZE(2)</c>，标志位 <c>0x8000</c>
         /// 表示头后还有 <c>ADD_SIZE(4)</c> 的附加数据。块链走到 <c>0x7B</c>（结束块）即归档末尾。
         /// </summary>
-        private static ArchiveExtent? DetectRar4(FileStream stream, long start, long fileLength)
+        private static ArchiveExtent? DetectRar4(Stream stream, long start, long available, out long requiredEnd)
         {
+            requiredEnd = 0;
+
             const ushort FlagAddSize = 0x8000;
             const byte EndBlockType = 0x7B;
             const byte MainBlockType = 0x73;
@@ -185,7 +224,7 @@ namespace ArchivePasswordTestTool
 
             for (int i = 0; i < MaxBlockIterations; i++)
             {
-                if (position + BlockHeaderSize > fileLength)
+                if (position + BlockHeaderSize > available)
                 {
                     return null;
                 }
@@ -224,7 +263,7 @@ namespace ArchivePasswordTestTool
                 long blockLength = headSize;
                 if ((flags & FlagAddSize) != 0)
                 {
-                    if (position + BlockHeaderSize + 4 > fileLength)
+                    if (position + BlockHeaderSize + 4 > available)
                     {
                         return null;
                     }
@@ -238,8 +277,10 @@ namespace ArchivePasswordTestTool
                     blockLength += BinaryPrimitives.ReadUInt32LittleEndian(addSize);
                 }
 
-                if (position + blockLength > fileLength)
+                if (position + blockLength > available)
                 {
+                    // 块头声明的长度越过了可用字节数：这是截断的确凿证据
+                    requiredEnd = position + blockLength;
                     return null;
                 }
 
@@ -261,8 +302,11 @@ namespace ArchivePasswordTestTool
         /// <c>headerSize</c> 从 type 字段起算（不含自身），因此头尾位置 = type 起点 + headerSize + dataSize。
         /// 走到类型 5（结束头）即末尾；遇到类型 4（归档加密头）后所有头部都是密文，无法继续遍历。
         /// </summary>
-        private static ArchiveExtent? DetectRar5(FileStream stream, long start, long fileLength)
+        private static ArchiveExtent? DetectRar5(Stream stream, long start, long available, out long requiredEnd, out bool moreVolumes)
         {
+            requiredEnd = 0;
+            moreVolumes = false;
+
             const ulong HeaderFlagExtraArea = 0x0001;
             const ulong HeaderFlagDataArea = 0x0002;
             const ulong HeaderTypeMain = 1;
@@ -275,7 +319,7 @@ namespace ArchivePasswordTestTool
 
             for (int i = 0; i < MaxBlockIterations; i++)
             {
-                if (position + 4 > fileLength)
+                if (position + 4 > available)
                 {
                     return null;
                 }
@@ -318,8 +362,14 @@ namespace ArchivePasswordTestTool
                 long bodyEnd = bodyStart + (long)headerSize;
                 long dataEnd = bodyEnd + (long)dataSize;
 
-                if (bodyEnd < bodyStart || dataEnd < bodyEnd || dataEnd > fileLength)
+                if (bodyEnd < bodyStart || dataEnd < bodyEnd || dataEnd > available)
                 {
+                    // 头部声明的数据区越过了可用字节数：截断的确凿证据
+                    if (dataEnd > bodyEnd)
+                    {
+                        requiredEnd = dataEnd;
+                    }
+
                     return null;
                 }
 
@@ -332,6 +382,14 @@ namespace ArchivePasswordTestTool
 
                 if (type == HeaderTypeEndOfArchive)
                 {
+                    // 结束头后面紧跟类型专属字段：首要一位就是「后面还有卷」标志。
+                    // 目录里已经没有下一卷时，这就是分卷不全的确凿证据（取最后一卷走查才不会误报）。
+                    // 只有普通结束头（无额外区/数据区）才把它当成标志位读，避免读错位置得出假结论
+                    if ((flags & (HeaderFlagExtraArea | HeaderFlagDataArea)) == 0)
+                    {
+                        moreVolumes = ReadVint(stream) is ulong endFlags && (endFlags & 0x0001) != 0;
+                    }
+
                     return new ArchiveExtent(start, dataEnd);
                 }
 
@@ -347,7 +405,7 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>读一个 RAR5 变长整数；读到文件末尾或超过 10 字节即返回 null</summary>
-        private static ulong? ReadVint(FileStream stream)
+        private static ulong? ReadVint(Stream stream)
         {
             ulong value = 0;
             int shift = 0;
@@ -380,15 +438,15 @@ namespace ArchivePasswordTestTool
         /// <b>中央目录紧贴在 EOCD 之前</b>，因此 <c>EOCD 位置 - 中央目录大小</c> 处必须是中央目录文件头签名。
         /// 这条校验与是否存在前缀无关（前缀会同等平移两者），能可靠排除垃圾里偶然出现的 EOCD 签名。
         /// </summary>
-        private static ArchiveExtent? DetectZip(FileStream stream, long start, long fileLength)
+        private static ArchiveExtent? DetectZip(Stream stream, long start, long available)
         {
-            long scanLength = Math.Min(fileLength - start, MaxTrailingScanBytes);
+            long scanLength = Math.Min(available - start, MaxTrailingScanBytes);
             if (scanLength < ZipEocdFixedSize)
             {
                 return null;
             }
 
-            long scanStart = fileLength - scanLength;
+            long scanStart = available - scanLength;
             byte[] tail = new byte[scanLength];
 
             stream.Position = scanStart;
@@ -415,7 +473,7 @@ namespace ArchivePasswordTestTool
 
                 int commentLength = BinaryPrimitives.ReadUInt16LittleEndian(eocd[20..]);
                 long end = eocdPosition + ZipEocdFixedSize + commentLength;
-                if (end > fileLength)
+                if (end > available)
                 {
                     continue;
                 }

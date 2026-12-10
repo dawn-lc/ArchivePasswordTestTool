@@ -105,5 +105,21 @@ namespace ArchivePasswordTestTool
 
         /// <summary>全部分卷在磁盘上的字节数之和（SFX 时含 stub）</summary>
         public long DiskSize { get; set; }
+
+        /// <summary>
+        /// 全部条目数据在归档流中的末尾偏移上界：各条目 <c>Position + PackedSize</c> 的最大值。
+        /// 0 表示没有条目或读不到，此时不能据此下任何结论。
+        /// <para>
+        /// 为什么要单独记：条目表由格式自己的头部给出，数据被截断（下载中断、分卷缺失、拷贝不全）时
+        /// 头部仍是完整的，7-Zip 打开后条目数照常大于 0，只在真正读取越界数据时报「数据错误」——
+        /// 于是每个候选密码都被判错，最终输出「未找到正确的解压密码」。
+        /// 把 <see cref="DiskSize"/> 与这个上界一比，就能在花掉整本字典之前指出文件不全。
+        /// </para>
+        /// <para>
+        /// 它只是<b>上界</b>：<c>kpidPosition</c> 缺失时按 0 计（只会低估，不会误报），
+        /// 因此「小于等于」不构成完整性证明，只有「大于」才是截断的确凿证据。
+        /// </para>
+        /// </summary>
+        public long EntryDataEnd { get; set; }
     }
 }

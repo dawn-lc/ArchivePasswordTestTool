@@ -40,6 +40,10 @@ namespace ArchivePasswordTestTool
             ulong totalEncryptedPacked = 0;
             ulong unpackedTotal = 0;
             ulong packedTotal = 0;
+
+            // 条目数据末尾上界（详见 ArchiveInfo.EntryDataEnd）：Position 缺失时按 0 计，
+            // 因此这个值只会低估，不会把完整的包判成截断
+            ulong entryDataEnd = 0;
             var methods = new SortedSet<string>(StringComparer.Ordinal);
 
             // 最小可测加密文件（压缩后 > 32 字节）。
@@ -79,6 +83,7 @@ namespace ArchivePasswordTestTool
                     ulong itemSize = ReadUInt64(archive, i, ItemPropId.Size);
                     packedTotal += itemPacked;
                     unpackedTotal += itemSize;
+                    entryDataEnd = Math.Max(entryDataEnd, SaturatingAdd(ReadUInt64(archive, i, ItemPropId.Position), itemPacked));
 
                     info.IsSolid |= ReadBool(archive, i, ItemPropId.Solid);
 
@@ -121,6 +126,8 @@ namespace ArchivePasswordTestTool
             info.IsEncrypted = foundEncrypted;
             info.UnpackedSize = unpackedTotal;
             info.PackedSize = packedTotal;
+            // 超过 long 范围说明读到了不可信的化值：宁可不判，也不拿它去吓用户
+            info.EntryDataEnd = entryDataEnd > long.MaxValue ? 0 : (long)entryDataEnd;
             info.Method = methods.Count > 0 ? string.Join(", ", methods) : null;
             info.QuickTestUnpackedSize = quickTestUnpacked;
 
@@ -219,6 +226,10 @@ namespace ArchivePasswordTestTool
                 value.Clear();
             }
         }
+
+        /// <summary>加法溢出时饱和到 <see cref="ulong.MaxValue"/>：化值头不该让偏移计算绕回一个小数</summary>
+        private static ulong SaturatingAdd(ulong left, ulong right) =>
+            left > ulong.MaxValue - right ? ulong.MaxValue : left + right;
 
         /// <summary>读布尔属性；缺失时返回 false</summary>
         private static bool ReadBool(IInArchive archive, uint index, ItemPropId property)

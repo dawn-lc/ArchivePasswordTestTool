@@ -47,13 +47,33 @@ namespace ArchivePasswordTestTool
         private const int MaxVolumeDigits = 9;
 
         /// <summary>
-        /// 分卷命名：<c>&lt;目录&gt;&lt;前缀&gt;.NNN</c>，最后一个点之后是卷号。
+        /// 分卷命名：两种家族共用一套规则，因此收集、点名缺卷、求和只需要一份判据。
+        /// <list type="bullet">
+        /// <item><c>&lt;目录&gt;&lt;前缀&gt;.NNN</c>：最后一个点之后是卷号（<c>SecretSplit.7z.001</c>）</item>
+        /// <item><c>&lt;目录&gt;&lt;前缀&gt;.partN.rar</c>：RAR 自己的分卷命名（<c>Movie.part1.rar</c>）</item>
+        /// </list>
         /// </summary>
         /// <param name="Directory">分卷所在目录</param>
-        /// <param name="Stem">卷号之前的部分（含 <c>.7z</c> 这类真扩展名）</param>
-        /// <param name="StartNumber">首卷编号（0 或 1）</param>
+        /// <param name="Stem">卷号之前的部分（数字家族含 <c>.7z</c> 这类真扩展名；RAR 家族不含 <c>.part</c>）</param>
+        /// <param name="StartNumber">首卷编号（数字家族为 0 或 1，RAR 家族固定为 1）</param>
         /// <param name="Width">首卷卷号的位数，决定零填充宽度；数值超出宽度时自然变长</param>
-        internal readonly record struct VolumeNaming(string Directory, string Stem, int StartNumber, int Width);
+        /// <param name="RarPart">是否为 <c>.partN.rar</c> 命名</param>
+        internal readonly record struct VolumeNaming(string Directory, string Stem, int StartNumber, int Width, bool RarPart = false)
+        {
+            /// <summary>
+            /// 卷号 → 路径。<c>D{width}</c> 在数值超出宽度时自然变长，与 7-Zip
+            /// <c>CSeqName::GetNextName</c>（最高位进位时 <c>InsertAtFront('1')</c>）行为一致：
+            /// <c>.999</c> 的下一个卷是 <c>.1000</c>。
+            /// </summary>
+            public string PathOf(int number) => Path.Combine(
+                Directory,
+                RarPart
+                    ? $"{Stem}.part{number.ToString($"D{Width}")}.rar"
+                    : $"{Stem}.{number.ToString($"D{Width}")}");
+
+            /// <summary>卷号 → 文件名（不含目录），用于提示里点名缺失的卷</summary>
+            public string NameOf(int number) => Path.GetFileName(PathOf(number));
+        }
 
         /// <summary>
         /// 收集分卷物理文件路径：传入 <c>name.ext.001</c> 时按此目录收集后续卷直至缺失。
@@ -75,7 +95,7 @@ namespace ArchivePasswordTestTool
                 // 不可能因目录里存在畸形大号而越界
                 for (int number = naming.StartNumber; number >= 0; number++)
                 {
-                    string volume = VolumePath(naming, number);
+                    string volume = naming.PathOf(number);
                     if (!File.Exists(volume))
                     {
                         break;
@@ -100,12 +120,93 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 卷号 → 路径。<c>D{width}</c> 在数值超出宽度时自然变长，与 7-Zip
-        /// <c>CSeqName::GetNextName</c>（最高位进位时 <c>InsertAtFront('1')</c>）行为一致：
-        /// <c>.999</c> 的下一个卷是 <c>.1000</c>。
+        /// 解析 <c>name.partN.rar</c> 分卷名。与 <c>TryParseVolumeNaming</c> 一样只认第一分卷为入口：
+        /// 从中间卷开始本来就拼不出完整流。
         /// </summary>
-        private static string VolumePath(VolumeNaming naming, int number) =>
-            Path.Combine(naming.Directory, $"{naming.Stem}.{number.ToString($"D{naming.Width}")}");
+        private static bool TryParseRarPartNaming(string firstPath, out VolumeNaming naming)
+        {
+            naming = default;
+
+            try
+            {
+                string name = Path.GetFileName(firstPath);
+
+                if (!TryParseRarPart(name, out string stem, out int width, out int number) || number != 1)
+                {
+                    return false;
+                }
+
+                naming = new VolumeNaming(Path.GetDirectoryName(firstPath)!, stem, 1, width, RarPart: true);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 从文件名解析 RAR 分卷号：<c>.rar</c> 结尾，卷号紧跟在最后一个 <c>.part</c> 之后且全为数字。
+        /// 位宽由文件名自身给出，因此 <c>part1</c> 与 <c>part01</c> 属于不同序列，不会混在一起。
+        /// </summary>
+        private static bool TryParseRarPart(string fileName, out string stem, out int width, out int number)
+        {
+            stem = string.Empty;
+            width = 0;
+            number = 0;
+
+            if (!fileName.EndsWith(".rar", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            int part = fileName.LastIndexOf(".part", StringComparison.OrdinalIgnoreCase);
+            if (part <= 0)
+            {
+                return false;
+            }
+
+            string digits = fileName[(part + ".part".Length)..^".rar".Length];
+
+            if (digits.Length is < 1 or > MaxVolumeDigits
+                || !digits.All(char.IsAsciiDigit)
+                || !int.TryParse(digits, out number))
+            {
+                return false;
+            }
+
+            stem = fileName[..part];
+            width = digits.Length;
+            return true;
+        }
+
+        /// <summary>
+        /// 目录里实际存在的全部 RAR 分卷（同名同宽），按卷号升序。分卷求和与断档判定共用这一份，
+        /// 免得两处各写一遍「什么算同一族」而出现偏差。
+        /// <para>
+        /// 只列已有项：尾部整卷缺失时文件名里没有任何证据说明「本该还有第 N 卷」，
+        /// 那种残缺由「条目数据越界」负责发现；这里能查的只有中间断档。
+        /// </para>
+        /// </summary>
+        private static List<string> EnumerateRarParts(VolumeNaming naming)
+        {
+            var present = new List<(int Number, string Path)>();
+
+            foreach (string candidate in Directory.EnumerateFiles(naming.Directory, $"{naming.Stem}.part*"))
+            {
+                string fileName = Path.GetFileName(candidate);
+
+                if (TryParseRarPart(fileName, out string stem, out int width, out int number)
+                    && width == naming.Width
+                    && string.Equals(stem, naming.Stem, StringComparison.OrdinalIgnoreCase))
+                {
+                    present.Add((number, candidate));
+                }
+            }
+
+            present.Sort((left, right) => left.Number.CompareTo(right.Number));
+            return [.. present.Select(item => item.Path)];
+        }
 
         /// <summary>
         /// 已收集的分卷是否缺了中间的号：收集逻辑遇到第一个不存在的号就停，
@@ -120,11 +221,20 @@ namespace ArchivePasswordTestTool
         /// 拼流没启用）。此时缺口从「首卷 + 1」开始找，于是 <c>.001</c> + <c>.003</c>（缺 <c>.002</c>）
         /// 也能报出具体缺哪一卷，而不是笼统地说「归档不完整」。
         /// </para>
+        /// <para>
+        /// RAR 的 <c>.partN.rar</c> 不参与拼流（链接由 handler 自己做），因此走另一条判据：
+        /// 同目录里同族卷号有断档就报，与数字后缀同样点名具体文件。
+        /// </para>
         /// </summary>
         /// <param name="missing">缺失的第一卷完整路径（按编号顺序）</param>
         internal static bool TryFindMissingVolume(string firstPath, IReadOnlyList<string> collected, out string missing)
         {
             missing = string.Empty;
+
+            if (TryParseRarPartNaming(firstPath, out var rarNaming))
+            {
+                return TryFindMissingRarPart(rarNaming, out missing);
+            }
 
             if (!TryParseVolumeNaming(firstPath, out var naming))
             {
@@ -141,7 +251,36 @@ namespace ArchivePasswordTestTool
                 {
                     if (TryParseVolumeNumber(Path.GetFileName(candidate), naming.Stem, out int number) && number > expected)
                     {
-                        missing = VolumePath(naming, expected);
+                        missing = naming.PathOf(expected);
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>RAR 分卷的断档判定：同一命名家族里卷号从 1 起出现断层即报第一处</summary>
+        private static bool TryFindMissingRarPart(VolumeNaming naming, out string missing)
+        {
+            missing = string.Empty;
+
+            try
+            {
+                List<string> present = EnumerateRarParts(naming);
+
+                // 已存在的卷按卷号升序且同族同宽，所以第 i 个元素的卷号必须是 1 + i。
+                // 尾部整卷缺失时文件名里没有任何证据，只能由「条目数据越界」去发现，不在这里猜
+                for (int index = 0; index < present.Count; index++)
+                {
+                    int expected = 1 + index;
+                    if (!string.Equals(Path.GetFileName(present[index]), naming.NameOf(expected), StringComparison.OrdinalIgnoreCase))
+                    {
+                        missing = naming.PathOf(expected);
                         return true;
                     }
                 }
@@ -279,6 +418,19 @@ namespace ArchivePasswordTestTool
                 throw new FileNotFoundException(Resources.ArchiveFileNotFound);
             }
 
+            // 分卷断档只靠文件名就能判，因此放在打开归档之前：缺中间卷时 7-Zip 对每个候选都报数据错误，
+            // 程序会一路跑完并输出「未找到正确的解压密码」（退出码 0）——把「包不完整」说成「字典里没这个词」。
+            // 只在无密码探测时判定：带候选密码重开时，这是每密码一次的无谓开销
+            if (info is null && password is null)
+            {
+                string missing = FindMissingVolume(archivePath);
+                if (missing.Length > 0)
+                {
+                    throw new ArchiveIncompleteException(
+                        string.Format(Resources.ArchiveVolumeMissing, Path.GetFileName(missing)));
+                }
+            }
+
             // 共享 Info 只带格式；签名偏移仍需按文件解析（命中检测缓存，开销极小）。
             // 偏移只在这一处用一次（传给 Open 的 maxCheckStartPosition），不需存字段
             var (format, signatureOffset) = ArchiveFormatDetector.DetectArchiveFormat(archivePath);
@@ -324,23 +476,48 @@ namespace ArchivePasswordTestTool
             // 写共享对象会覆写 IsHeaderEncryption 导致后续迭代错误地走 Extract 分支并崩溃
             if (info is null)
             {
+                // 真实可读字节数与卷数必须按整个分卷序列算：只用首卷长度会把每个正常的多卷 RAR
+                // 都判成截断（handler 报的包装大小是整份文件的），而提示里的容量也会是小一号的假数
+                IReadOnlyList<string> volumes = ResolveVolumes(archivePath, multiVolume, volumePaths);
+                bool splitSet = volumes.Count > 1;
+
                 Info.SignatureOffset = signatureOffset;
-                Info.VolumeCount = multiVolume ? volumePaths.Count : 1;
-                Info.DiskSize = multiVolume
-                    ? volumePaths.Sum(path => new FileInfo(path).Length)
-                    : new FileInfo(archivePath).Length;
+                Info.VolumeCount = volumes.Count;
+                Info.DiskSize = volumes.Sum(path => new FileInfo(path).Length);
 
                 // 非归档数据的范围只用于展示与分离：分卷时多个文件拼成一条流，「某文件末尾」没有意义；
                 // 终点未知（头部加密的 RAR5 等）时只保留起始偏移，尾随量留空而不是猜一个数。
-                // 同一份探测结果同时用于下面的 0 条目分类，不重复解析一遍
-                ArchiveExtent? extent = null;
-                if (!multiVolume)
+                // 探测结果同时用于下面的 0 条目分类与截断判定，不重复解析一遍
+                long scanRequiredEnd = 0;
+                ArchiveExtent? extent = Probe(splitSet, Type, signatureOffset, archivePath, volumes, out scanRequiredEnd, out bool moreVolumes);
+
+                if (!splitSet)
                 {
-                    extent = ArchiveExtentDetector.Detect(archivePath, Type, signatureOffset);
                     Info.TrailingBytes = extent?.TrailingBytes(Info.DiskSize);
                 }
 
                 ArchiveInspector.Populate(archive, Info);
+
+                // 分卷不全有两种证据：文件名层面的断档已在构造函数开头拦下，这里是结构层面的——
+                // 最后一卷的结束头写着「后面还有卷」，而目录里已经没有下一卷了
+                if (password is null && moreVolumes)
+                {
+                    string next = NextVolumeName(archivePath, volumes);
+                    throw new ArchiveIncompleteException(next.Length > 0
+                        ? string.Format(Resources.ArchiveVolumeMissing, next)
+                        : Resources.ArchiveIncomplete);
+                }
+
+                // 条目数据越界：条目表声明的数据末尾超过了实际可读字节数，说明文件被截断或尾卷缺失。
+                // RAR 的文件头在数据之前，截断后条目仍能完整枚举，只看条目数永远发现不了；
+                // 而 7-Zip 读越界只报「数据错误」，于是每个密码都被判错，最后说「未找到密码」。
+                // 两路证据取最大值：条目表能覆盖 RAR，结构走查能覆盖「头在本就看不到的尾部」的 7z / ZIP
+                long requiredEnd = Math.Max(Info.EntryDataEnd, scanRequiredEnd);
+                if (password is null && requiredEnd > Info.DiskSize)
+                {
+                    throw new ArchiveIncompleteException(
+                        string.Format(Resources.ArchiveTruncated, requiredEnd, Info.DiskSize));
+                }
 
                 // 拿不到条目不等于「header 加密」：分卷不全、文件截断同样得到 0 条目。
                 // 必须在建上下文时就分清，否则后续每个密码都会被判错。
@@ -348,9 +525,100 @@ namespace ArchivePasswordTestTool
                 // 在那条路径上抛异常会把正常的错密码变成致命错误
                 if (Info.FileCount == 0 && password is null)
                 {
-                    ReclassifyZeroItems(archivePath, multiVolume, volumePaths, extent);
+                    ReclassifyZeroItems(multiVolume, extent);
                 }
             }
+        }
+
+        /// <summary>
+        /// 结构走查：单卷直接看文件；7z / ZIP 的分卷是「首卷起始头 + 后续卷纯续写」，
+        /// 拼成一条逻辑流才是完整的归档，只看首卷永远算不出终点。
+        /// <para>
+        /// RAR 分卷不走拼接：它的每一卷都自带签名与结束头，拼起来后块链会在卷边界处断掉。
+        /// 这里改为只走最后一卷——「后面还有卷吗」只有它的结束头能回答。
+        /// </para>
+        /// </summary>
+        /// <param name="moreVolumes">最后一卷的结束头声称后面还有卷（仅 RAR5 能给出）</param>
+        private static ArchiveExtent? Probe(bool splitSet, Guid format, long signatureOffset, string archivePath, IReadOnlyList<string> volumes, out long requiredEnd, out bool moreVolumes)
+        {
+            if (!splitSet)
+            {
+                return ArchiveExtentDetector.Detect(archivePath, format, signatureOffset, out requiredEnd, out moreVolumes);
+            }
+
+            requiredEnd = 0;
+            moreVolumes = false;
+
+            // 只有「分卷 + 可拼接」才需要用逻辑流
+            bool concatenable = format == SevenZipGuids.CLSID_CFormat7z || format == SevenZipGuids.CLSID_CFormatZip;
+
+            if (!concatenable)
+            {
+                // 最后一卷的签名固定在偏移 0（SFX 前缀只属于首卷），因此这里不沿用首卷的签名偏移
+                return ArchiveExtentDetector.Detect(volumes[^1], format, signatureOffset: 0, out _, out moreVolumes);
+            }
+
+            try
+            {
+                using var logical = new Proof.LogicalFileStream(volumes);
+                return ArchiveExtentDetector.Detect(logical, format, signatureOffset, out requiredEnd, out _);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 已有最后一卷之后的那一卷文件名。命名规则算不出时返回空串（调用方退回通用提示），
+        /// 免得把「缺少 xxx.rar」指到用户手上已有的文件
+        /// </summary>
+        private static string NextVolumeName(string archivePath, IReadOnlyList<string> volumes)
+        {
+            if (TryParseRarPartNaming(archivePath, out var rarNaming))
+            {
+                return rarNaming.NameOf(volumes.Count + 1);
+            }
+
+            if (TryParseVolumeNaming(archivePath, out var naming))
+            {
+                return naming.NameOf(naming.StartNumber + volumes.Count);
+            }
+
+            return string.Empty;
+        }
+
+        /// <summary>
+        /// 首卷所在分卷序列的全部卷路径（升序）：数字后缀取拼流收集到的连续前缀，
+        /// RAR 的 <c>.partN.rar</c> 按同目录同族卷号汇总，其余就是文件本身。
+        /// </summary>
+        private static IReadOnlyList<string> ResolveVolumes(string archivePath, bool multiVolume, List<string> volumePaths)
+        {
+            if (multiVolume)
+            {
+                return volumePaths;
+            }
+
+            if (TryParseRarPartNaming(archivePath, out var naming))
+            {
+                List<string> parts = EnumerateRarParts(naming);
+
+                if (parts.Count > 1)
+                {
+                    return parts;
+                }
+            }
+
+            return [archivePath];
+        }
+
+        /// <summary>首卷所在序列里缺失的第一卷完整路径；无缺口或无法判定时为空串</summary>
+        internal static string FindMissingVolume(string firstPath)
+        {
+            // collected 只对数字分卷有意义（RAR 的 .partN 由 TryFindMissingVolume 自己重扫）
+            _ = TryGetVolumePaths(firstPath, out List<string> collected);
+
+            return TryFindMissingVolume(firstPath, collected, out string missing) ? missing : string.Empty;
         }
 
         /// <summary>
@@ -362,19 +630,13 @@ namespace ArchivePasswordTestTool
         /// 最后报「未找到正确的解压密码」——把「文件不全」说成「密码不对」。
         /// </para>
         /// <para>
-        /// 判据优先级从硬到软：缺卷（文件名层面确凿）→ 格式自证加密（结构层面确凿）→
+        /// 判据优先级从硬到软：格式自证加密（结构层面确凿）→
         /// 结构走不通（说明文件不全）→ 无密码即可打开（说明真的没有条目）→ 剩下的只能承认是 header 加密。
+        /// 缺卷不在此处判定：它只靠文件名就能判，已在构造函数里提前拦下（见 <see cref="FindMissingVolume"/>）。
         /// </para>
         /// </summary>
-        private void ReclassifyZeroItems(string archivePath, bool multiVolume, List<string> volumePaths, ArchiveExtent? extent)
+        private void ReclassifyZeroItems(bool multiVolume, ArchiveExtent? extent)
         {
-            // 缺卷判定不要求拼流已启用：多卷时 collected 是连续前缀，只拿到首卷时它为空，
-            // 两种情况都能指出缺的是哪一卷。单卷归档（后缀非数字）这里直接不命中
-            if (TryFindMissingVolume(archivePath, volumePaths, out string missing))
-            {
-                throw new ArchiveIncompleteException(string.Format(Resources.ArchiveVolumeMissing, Path.GetFileName(missing)));
-            }
-
             // 格式自己写明后面是密文（RAR4 主头的 MHD_PASSWORD / RAR5 的归档加密头）：这是 header 加密
             if (extent?.HeaderEncrypted == true)
             {

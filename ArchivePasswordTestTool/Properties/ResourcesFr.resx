@@ -154,6 +154,9 @@ Veuillez d'abord télécharger et installer 7-Zip.</value>
   <data name="ArchiveHasNoEntries" xml:space="preserve">
     <value>L'archive ne contient aucune entrée : rien à tester.</value>
   </data>
+  <data name="ArchiveTruncated" xml:space="preserve">
+    <value>L'archive est tronquée : ses entrées nécessitent {0} octets, mais seuls {1} sont présents. Complétez le fichier avant le test — avec des données manquantes, tout mot de passe sera rejeté.</value>
+  </data>
   <data name="UsingInstalledSevenZip" xml:space="preserve">
     <value>Utilisation de 7-Zip installé : {0}</value>
   </data>

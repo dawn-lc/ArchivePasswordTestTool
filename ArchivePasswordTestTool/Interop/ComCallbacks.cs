@@ -125,7 +125,10 @@ namespace ArchivePasswordTestTool
             int totalRead = 0;
             int request = size > int.MaxValue ? int.MaxValue : (int)size;
 
-            while (totalRead < request && data is not null)
+            // _position >= _total 必须显式挡掉：走到末尾时 FindVolume 仍会返回最后一卷
+            // （pos == _total 满足 pos >= _starts[last]），其 avail 为 0 又只把 _position
+            // 设回 _total，于是循环永不推进——末尾被截断的分卷会让 7z 在读越界数据时死循环。
+            while (totalRead < request && _position < _total && data is not null)
             {
                 int vol = FindVolume(_position);
 

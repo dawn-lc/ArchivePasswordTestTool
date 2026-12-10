@@ -342,6 +342,37 @@ public sealed class HashcatExportTests(TestDataFixture fx, ITestOutputHelper out
     }
 
     /// <summary>
+    /// 7z 分卷必须按逻辑流导出：打包流跨全部卷，只给首卷时偏移算出来的是别的字节。
+    /// <para>
+    /// 反向断言（只给首卷必须导不出来）才是这条用例的价值所在——正方向「分卷能导出」在
+    /// 导出器悄悄退回单文件读取时也可能成立，只有当它拿错数据时才会暴露。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void SplitSevenZipExportsOnlyFromTheWholeLogicalStream()
+    {
+        string first = fx.Archive("SecretSplit.7z.001");
+        string[] volumes = [.. Directory.EnumerateFiles(fx.TestDataDir, "SecretSplit.7z.*")
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)];
+
+        Assert.True(volumes.Length > 1, "样本应至少有两个分卷");
+
+        HashcatExport export = HashcatExporter.TryExport(volumes, CreateInfo(first, SevenZipGuids.CLSID_CFormat7z));
+
+        Assert.True(export.IsSupported, export.Detail);
+        Assert.Equal(HashcatMode.SevenZip, export.Mode);
+        Assert.NotNull(export.HashLine);
+
+        // 首卷里放不下打包流：只给它必须导不出来，否则说明导出器在读越界字节
+        HashcatExport single = HashcatExporter.TryExport([first], CreateInfo(first, SevenZipGuids.CLSID_CFormat7z));
+
+        Assert.False(single.IsSupported);
+        Assert.Null(single.HashLine);
+
+        output.WriteLine($"hash={export.HashLine}");
+    }
+
+    /// <summary>
     /// 归档信息由测试自己拼装：导出器只依赖「格式 + 起始偏移 + 是否加密」，
     /// 不需要为此打开 7z.dll，这让测试在没有原生依赖的环境里也能跑。
     /// </summary>

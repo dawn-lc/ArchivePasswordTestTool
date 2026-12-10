@@ -112,7 +112,13 @@ public sealed class ArchiveIntegrityTests(TestDataFixture fx, ITestOutputHelper 
         var ex = Assert.Throws<ArchiveIncompleteException>(() => OpenContext(Target($"{SplitStem}.001")));
 
         output.WriteLine(ex.Message);
-        Assert.Equal(Resources.ArchiveIncomplete, ex.Message);
+
+        // 只给首卷时「缺哪一卷」无从证明（目录里没有更大的卷号），但 7z 起始头声明的总长是精确的，
+        // 于是结论落在截断上——比笼统的「不完整」更有用，用户能直接看出自己只拿到了一部分
+        long available = new FileInfo(Target($"{SplitStem}.001")).Length;
+        long required = Directory.EnumerateFiles(fx.TestDataDir, $"{SplitStem}.*").Sum(path => new FileInfo(path).Length);
+
+        Assert.Equal(string.Format(Resources.ArchiveTruncated, required, available), ex.Message);
     }
 
     /// <summary>
@@ -143,7 +149,9 @@ public sealed class ArchiveIntegrityTests(TestDataFixture fx, ITestOutputHelper 
         var ex = Assert.Throws<ArchiveIncompleteException>(() => OpenContext(Target("Truncated.7z")));
 
         output.WriteLine(ex.Message);
-        Assert.Equal(Resources.ArchiveIncomplete, ex.Message);
+        Assert.Equal(
+            string.Format(Resources.ArchiveTruncated, whole.Length, whole.Length - 10000),
+            ex.Message);
     }
 
     // ---------- 本来就没有条目 ----------
@@ -242,7 +250,9 @@ public sealed class ArchiveIntegrityTests(TestDataFixture fx, ITestOutputHelper 
 
         string squashed = OutputText.SquashForMatch(text);
         Assert.DoesNotContain(OutputText.SquashForMatch(Resources.PasswordNotFound), squashed, StringComparison.Ordinal);
-        Assert.Contains(OutputText.SquashForMatch(Resources.ArchiveIncomplete), squashed, StringComparison.Ordinal);
+
+        // 断言字节数而不是整句文案：界面可能逐行换行，数字才是稳定的判据
+        Assert.Contains((whole.Length - 10000).ToString(System.Globalization.CultureInfo.InvariantCulture), squashed.Replace(" ", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
     // ---------- 工具 ----------

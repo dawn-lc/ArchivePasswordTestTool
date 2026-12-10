@@ -154,6 +154,9 @@ Please download and install 7-Zip first.</value>
   <data name="ArchiveHasNoEntries" xml:space="preserve">
     <value>The archive contains no entries, so there is nothing to test.</value>
   </data>
+  <data name="ArchiveTruncated" xml:space="preserve">
+    <value>The archive is truncated: its entries need {0} bytes but only {1} are present. Restore the file before password testing — with data missing, every password is rejected.</value>
+  </data>
   <data name="UsingInstalledSevenZip" xml:space="preserve">
     <value>Using installed 7-Zip: {0}</value>
   </data>

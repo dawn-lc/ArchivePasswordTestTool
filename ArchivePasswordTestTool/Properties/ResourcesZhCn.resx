@@ -154,6 +154,9 @@
   <data name="ArchiveHasNoEntries" xml:space="preserve">
     <value>压缩包里没有任何条目，没有可测内容。</value>
   </data>
+  <data name="ArchiveTruncated" xml:space="preserve">
+    <value>压缩包被截断：条目数据需要 {0} 字节，实际只有 {1} 字节。请补齐后再测密——数据不全时任何密码都会被判错。</value>
+  </data>
   <data name="UsingInstalledSevenZip" xml:space="preserve">
     <value>使用已安装的7-Zip: {0}</value>
   </data>

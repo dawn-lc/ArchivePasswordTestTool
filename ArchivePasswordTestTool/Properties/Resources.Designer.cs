@@ -112,6 +112,17 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
+        ///   查找类似 The archive is truncated: its entries need {0} bytes but only {1} are present. Restore the file before password testing — with data missing, every password is rejected. 的本地化字符串。
+        /// </summary>
+        public static string ArchiveTruncated
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("ArchiveTruncated", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 The archive is truncated, damaged or missing volumes, so its structure cannot be read. Password testing is impossible in this state. 的本地化字符串。
         /// </summary>
         public static string ArchiveIncomplete

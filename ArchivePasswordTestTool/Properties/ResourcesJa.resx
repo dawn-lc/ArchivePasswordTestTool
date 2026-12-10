@@ -154,6 +154,9 @@
   <data name="ArchiveHasNoEntries" xml:space="preserve">
     <value>アーカイブに項目がありません。テストできる内容がありません。</value>
   </data>
+  <data name="ArchiveTruncated" xml:space="preserve">
+    <value>アーカイブが切り詰められています（必要 {0} バイト、実際 {1} バイト）。不足したデータでは、どのパスワードも誤りと判定されます。</value>
+  </data>
   <data name="UsingInstalledSevenZip" xml:space="preserve">
     <value>インストール済みの 7-Zip を使用します: {0}</value>
   </data>

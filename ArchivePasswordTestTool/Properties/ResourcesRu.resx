@@ -154,6 +154,9 @@
   <data name="ArchiveHasNoEntries" xml:space="preserve">
     <value>В архиве нет ни одного элемента — проверять нечего.</value>
   </data>
+  <data name="ArchiveTruncated" xml:space="preserve">
+    <value>Архив обрезан: элементам нужно {0} байт, а присутствует только {1}. Восстановите файл — при нехватке данных любой пароль будет отвергнут.</value>
+  </data>
   <data name="UsingInstalledSevenZip" xml:space="preserve">
     <value>Используется установленный 7-Zip: {0}</value>
   </data>
