@@ -1285,8 +1285,12 @@ Remove-Item Env:\APTT_HASHCAT_INSTALL
   资源编进主程序集后它只会返回英文
 - `EmbeddedResourceManager` 的 culture 参数可能为 **null**（`Designer` 传进来的是
   `resourceCulture`）：必须回退到 `CultureInfo.CurrentUICulture`，否则全部界面都是英文
-- `zh` / `zh-Hans` / `zh-CHS` / `zh-SG` 等别名统一归到 `zh-CN`；
-  `zh-Hant` 系（繁体）不在支持列表内，按 culture 链回退到英文
+- **所有 `zh` 系 culture 都归一到 `zh-CN`**，包括繁体：`zh-Hant` / `zh-Hant-TW` /
+  `zh-Hant-HK` / `zh-TW` / `zh-HK` / `zh-MO` 以及旧式 `zh-CHS` / `zh-CHT` 一律落到简体资源。
+  归一规则按「两字母语言是 `zh`」判定，而不是枚举别名表——繁体变体太多，枚举必然漏项，
+  而漏项的表现是「界面变英文」（不报错、不崩溃，只有用户能发现）。
+  繁体用户看到简体比看到英文更可用，这是有意的取舍；将来真加了 `zh-Hant` 资源，
+  精确名会先命中，规则自然失效。`LocalizationTests.ChineseCultureAliasesFallBackToZhCn` 把 14 种写法全部钉住。
 
 ## Windows 控制台适配
 

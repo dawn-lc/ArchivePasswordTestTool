@@ -28,24 +28,22 @@ namespace ArchivePasswordTestTool.Properties
         private static readonly CultureInfo NeutralCulture = CultureInfo.InvariantCulture;
 
         /// <summary>
-        /// 简体中文别名归一。系统可能报 <c>zh-Hans-CN</c> / <c>zh-CHS</c> / <c>zh-Hans</c>，
-        /// 而资源文件只有 <c>zh-CN</c> 一套——不归一就会静默回退成英文界面。
-        /// 繁体用户也落到简体（比看英文更可用）。
+        /// 中文归一到 <c>zh-CN</c>：本程序只带一套中文资源，任何 <c>zh</c> 系 culture 都落到它。
+        /// <para>
+        /// 为什么用「语言前缀」而不是逐个枚举别名：繁体变体太多（<c>zh-Hant</c> /
+        /// <c>zh-Hant-TW</c> / <c>zh-Hant-HK</c> / <c>zh-TW</c> / <c>zh-HK</c> / <c>zh-MO</c> /
+        /// 旧式 <c>zh-CHT</c> …），枚举表必然漏项，而漏项的表现是「界面变英文」——
+        /// 不报错、不崩溃，只有用户能发现。
+        /// </para>
+        /// <para>
+        /// 繁体用户看到简体，比看到英文更可用。将来真的加了 <c>zh-Hant</c> 资源，
+        /// 精确名会先命中，这条规则自然失效（见 <see cref="EnumerateCandidates"/> 的顺序）。
+        /// </para>
         /// </summary>
-        private static readonly Dictionary<string, string> CultureAliases = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["zh"] = "zh-CN",
-            ["zh-Hans"] = "zh-CN",
-            ["zh-Hans-CN"] = "zh-CN",
-            ["zh-CHS"] = "zh-CN",
-            ["zh-SG"] = "zh-CN",
-            ["zh-Hant"] = "zh-CN",
-            ["zh-Hant-TW"] = "zh-CN",
-            ["zh-Hant-HK"] = "zh-CN",
-            ["zh-TW"] = "zh-CN",
-            ["zh-HK"] = "zh-CN",
-            ["zh-CHT"] = "zh-CN",
-        };
+        private static string? ChineseFallback(CultureInfo culture) =>
+            culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+                ? "zh-CN"
+                : null;
 
         /// <summary>已加载的资源集缓存（键为 culture 名，中性为空串）。线程安全</summary>
         private static readonly ConcurrentDictionary<string, ResourceSet?> Cache = new(StringComparer.Ordinal);
@@ -100,23 +98,15 @@ namespace ArchivePasswordTestTool.Properties
             if (culture is not null && !culture.Equals(NeutralCulture))
             {
                 Add(culture.Name);
+                Add(ChineseFallback(culture));
 
-                if (CultureAliases.TryGetValue(culture.Name, out var alias))
-                {
-                    Add(alias);
-                }
-
-                // zh-Hans-CN -> zh-Hans -> zh：逐级归一，再走别名表
+                // zh-Hant-TW -> zh-Hant -> zh：逐级归一
                 for (CultureInfo? parent = culture.Parent;
                      parent is not null && !parent.Equals(NeutralCulture);
                      parent = parent.Parent)
                 {
                     Add(parent.Name);
-
-                    if (CultureAliases.TryGetValue(parent.Name, out var parentAlias))
-                    {
-                        Add(parentAlias);
-                    }
+                    Add(ChineseFallback(parent));
                 }
             }
 

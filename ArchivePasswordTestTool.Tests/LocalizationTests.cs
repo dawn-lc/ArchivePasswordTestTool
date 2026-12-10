@@ -140,18 +140,39 @@ public sealed class LocalizationTests
     }
 
     /// <summary>
-    /// 中文别名必须归一到 zh-CN：系统可能报 zh-Hans-CN / zh-CHS / zh-TW，
-    /// 而资源只有 zh-CN 一套，不归一就会回退成英文界面。
+    /// 所有 <c>zh</c> 系 culture 都归一到 <c>zh-CN</c>：资源只有这一套中文，
+    /// 而系统可能报出任意变体（简体 <c>zh-Hans*</c>、繁体 <c>zh-Hant*</c> / <c>zh-TW</c> /
+    /// <c>zh-HK</c> / <c>zh-MO</c>、旧式 <c>zh-CHS</c> / <c>zh-CHT</c>）。
+    /// <para>
+    /// 漏一个变体的表现是「界面变英文」——不报错、不崩溃，只有用户能发现，所以这里把
+    /// 能构造出来的写法全部列上。繁体用户看到简体比看到英文更可用，这是有意的取舍。
+    /// </para>
     /// </summary>
     [Theory]
-    [InlineData("zh-Hans-CN")]
+    [InlineData("zh")]
+    [InlineData("zh-CN")]
     [InlineData("zh-Hans")]
+    [InlineData("zh-Hans-CN")]
     [InlineData("zh-CHS")]
+    [InlineData("zh-SG")]
+    [InlineData("zh-Hant")]
+    [InlineData("zh-Hant-TW")]
+    [InlineData("zh-Hant-HK")]
+    [InlineData("zh-Hant-MO")]
     [InlineData("zh-TW")]
+    [InlineData("zh-HK")]
+    [InlineData("zh-MO")]
+    [InlineData("zh-CHT")]
     public void ChineseCultureAliasesFallBackToZhCn(string culture)
     {
         string? value = EmbeddedResourceManager.GetString("OnlineReportFailed", new CultureInfo(culture));
         string? expected = EmbeddedResourceManager.GetString("OnlineReportFailed", new CultureInfo("zh-CN"));
+        string? neutral = EmbeddedResourceManager.GetString("OnlineReportFailed", CultureInfo.InvariantCulture);
+
+        // 两个前置条件缺一不可，否则这条用例会自我作弊：
+        // zh-CN 资源缺失时两边都是 null，而中文若与英文相同，回退失败也测不出来。
+        Assert.False(string.IsNullOrWhiteSpace(expected), "zh-CN 资源缺失，后续比较没有意义");
+        Assert.NotEqual(neutral, expected);
 
         Assert.Equal(expected, value);
     }
