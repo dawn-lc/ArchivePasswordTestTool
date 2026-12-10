@@ -96,12 +96,14 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// Ctrl+C：若已有校验通过的更新，先完成自我替换并重启再退出，而不是让进程被直接杀掉；
-        /// 没有待应用更新时保持默认行为（立即终止）。
+        /// Ctrl+C：先还原界面，再把已校验通过的更新装上并重启，最后退出。
+        /// 没有待应用更新时同样走这条路径——默认行为是立刻杀进程，
+        /// 那会跳过 finally，标题与备用屏幕都还原不了。
         /// </summary>
         private void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
         {
-            if (Interlocked.Exchange(ref cancelHandled, 1) == 1 || !PendingUpdate.IsReady)
+            // 连按两次：用户明确要求立即终止，按默认行为直接杀进程（不再试图替换）
+            if (Interlocked.Exchange(ref cancelHandled, 1) == 1)
             {
                 return;
             }
@@ -109,11 +111,8 @@ namespace ArchivePasswordTestTool
             // 取消默认终止：否则进程在替换完成前就被杀掉，.new 只能留到下次启动
             e.Cancel = true;
 
-            ConsoleTitle.Restore();
-            Ui.LeaveAlternateScreen();
-
             // 中断本身不算成功：没替换上就按惯例返回 130（128 + SIGINT）
-            Environment.Exit(PendingUpdate.TryApplyAndRestart(args) ? 0 : 130);
+            Ui.ExitAfterCleanup(PendingUpdate.IsReady && PendingUpdate.TryApplyAndRestart(args) ? 0 : 130);
         }
 
         private int RunCore()

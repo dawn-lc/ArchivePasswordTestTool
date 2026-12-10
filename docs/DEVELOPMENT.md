@@ -1039,8 +1039,9 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
    `自身 → 自身.exe.old`、`自身.exe.new → 自身`，然后带 `-UpdateRestarted` 参数重启
    一次自身，当前进程随即返回。新进程删掉 `.old`、打印「已更新到 x.y.z」后退出，
    **不会重跑一遍测密**（重放用户的命令等于白测一次）。
-   中断（Ctrl+C）走同一条路径：注册 `Console.CancelKeyPress`，有就绪更新时先替换重启
-   再退出，没有则保持默认的立即终止。
+   中断（Ctrl+C）也走同一条路径：注册 `Console.CancelKeyPress`。有就绪更新时先替换重启、
+   退出码 0；没有则还原界面后按惯例返回 130。两种情况都不再走默认的「立即杀进程」——
+   那会跳过 `finally`，标题与备用屏幕都还原不了（见「强制退出：只能走 `Ui.ExitAfterCleanup`」）。
 3. **兜底**：`Program.Main` 启动时的 `PendingUpdate.TryApply` 仍然保留——上次没来得及
    应用（进程被强杀、目录当时不可写）时，下次启动照样会装上。
 
@@ -1186,6 +1187,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `ConsoleInitializationTests`                                 | 控制台初始化早于其它启动动作；备用缓冲区进入后重新修正字体；退出还原字体与代码页；字体写入有读回校验 |
 | `MultiProcessBatchSizeTests`                                 | 每个工作进程至少分到一批活                                                                           |
 | `MultiProcessFailureTests`                                   | 残留批次判定（取消中不算）、补测循环在报错之前、单批结果未知只重投不打断其它进程                     |
+| `TerminalCleanupTests`                                       | 只有 `Ui.ExitAfterCleanup` 能调 `Environment.Exit`；它先回主屏再还标题；各强制退出点都走它             |
 | `DictionaryEncodingTests`                                    | 字典编码探测（非 UTF-8/UTF-8/BOM/截断尾字符）与真实密码可读性                                             |
 | `ResultsWriterTests`                                         | 结果文件密码行三态；保存询问按"已探测"而非"已加密"守卫                                               |
 | `EmbeddedSevenZipTests`                                      | 内嵌 `7z.dll` / 许可证存在性、提取落地尺寸、缓存复用、并发提取不互相踩踏                             |
@@ -1309,6 +1311,18 @@ Width 计算列宽。Windows 控制台有若干不归程序管的宿主属性，
 
 字体结构体在 Native AOT 下均已实测可用（ByValTStr 的封送会被 AOT 编译器静态展开）。
 `ConsoleInitializationTests` 守护初始化顺序、备用缓冲区二次修正、退出还原与读回校验。
+
+### 强制退出：只能走 `Ui.ExitAfterCleanup`
+
+运行期有三件收尾都挂在 `finally` 上：字体与代码页的还原（`Program.Main`）、备用屏幕的切回
+（`Ui.RunInAlternateScreenWhenSupported`）、窗口标题的归还（`Runner.RunCore` 的 `finally`）。
+而 `Environment.Exit` **不跑 finally**。所以任何「就地结束进程」的写法都会同时留下两个后果：
+标题停在「测试密码 42%」，终端留在备用缓冲区——此后该终端的所有输出都看不到，连 shell 提示符都不显示。
+
+约定：产品代码里只有 `Ui.ExitAfterCleanup(int)` 可以直接退出，它按「切回主屏 → 还标题 → 退出」的顺序收尾。
+当前强制退出点（交互确认里的 Ctrl+C、进程级 Ctrl+C 接管、7z.dll 缺失引导结束）都走它，
+退出码分别是 130（128 + SIGINT）、0 或 130（成功替换了更新才是 0）、1。
+`TerminalCleanupTests` 扫描全部产品源码，出现裸 `Environment.Exit(` 即失败。
 
 ## 构建与发布
 

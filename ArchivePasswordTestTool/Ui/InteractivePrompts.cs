@@ -113,7 +113,10 @@ namespace ArchivePasswordTestTool
                 var key = Console.ReadKey(true);
                 if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.C)
                 {
-                    Environment.Exit(1);
+                    // 不能裸调 Environment.Exit：它跳过所有 finally，窗口标题会停在
+                    // 「测试密码 XX%」，从终端启动时还会把 shell 的标题栏改坏。
+                    // 统一还标题、回主屏，再按 Ctrl+C 惯例返回 130（128 + SIGINT）
+                    Ui.ExitAfterCleanup(130);
                 }
 
                 bool? answer = key.Key switch
@@ -190,7 +193,8 @@ namespace ArchivePasswordTestTool
                     var key = Console.ReadKey(true);
                     if (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.C)
                     {
-                        Environment.Exit(1);
+                        // 与 ConfirmSingleKey 一致：先还原标题与主屏再退出，返回 130
+                        Ui.ExitAfterCleanup(130);
                     }
 
                     // 首个输入到达（拖放粘贴/打字）时把控制台带回前台：

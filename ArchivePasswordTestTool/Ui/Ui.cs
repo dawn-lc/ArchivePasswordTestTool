@@ -19,6 +19,9 @@ namespace ArchivePasswordTestTool
         /// <summary>当前是否处于备用屏幕缓冲区（供 <see cref="LeaveAlternateScreen"/> 判定）</summary>
         private static bool alternateScreenActive;
 
+        /// <summary>退出备用屏幕（CSI ?1049l）。切回主屏后主屏原有内容完整保留</summary>
+        private const string ExitAlternateScreenSequence = "\u001b[?1049l";
+
         /// <summary>
         /// 终端支持 ANSI 且支持备用屏幕缓冲时，在备用屏幕中执行 action：
         /// 进入时自动切换（CSI ?1049h），委托返回或异常时在 finally 中自动切回主屏
@@ -72,13 +75,30 @@ namespace ArchivePasswordTestTool
 
             try
             {
-                Console.Out.Write("\u001b[?1049l");
+                Console.Out.Write(ExitAlternateScreenSequence);
                 Console.Out.Flush();
             }
             catch
             {
                 // 控制台已失效（被关闭等）：忽略
             }
+        }
+
+        /// <summary>
+        /// 还原界面状态（主屏幕缓冲区、窗口标题）后立即结束进程。
+        /// <para>
+        /// 强制退出只能走这里：<see cref="Environment.Exit"/> 不跑 finally，而备用屏幕的切回
+        /// （<see cref="RunInAlternateScreenWhenSupported"/>）与标题的归还（<see cref="ConsoleTitle.Restore"/>）
+        /// 恰好都写在 finally 里。直接调 Environment.Exit 会让窗口标题停在「测试密码 42%」，
+        /// 并把终端留在备用缓冲区——此后该终端的所有输出都看不到，连 shell 提示符也不显示。
+        /// </para>
+        /// </summary>
+        public static void ExitAfterCleanup(int exitCode)
+        {
+            // 先切回主屏再还标题：用户最后看到的应该是主屏上的内容与干净的标题栏
+            LeaveAlternateScreen();
+            ConsoleTitle.Restore();
+            Environment.Exit(exitCode);
         }
 
         /// <summary>

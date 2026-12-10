@@ -172,7 +172,7 @@ namespace ArchivePasswordTestTool
 
             // ④ 全部落空：官方下载引导 + 等待确认退出
             InstallerGuide.ShowMissingDllAndOfferInstall(Resources.SevenZipDllPathRequired);
-            Environment.Exit(1);
+            Ui.ExitAfterCleanup(1);
 
             // 进程已在上一行终止；此处只为满足编译期的返回值检查
             return string.Empty;
