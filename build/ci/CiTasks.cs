@@ -204,10 +204,20 @@ internal static class CiTasks
             "ArchivePasswordTestTool",
             "native");
 
-        // 必须先清缓存：否则命中的是上次解压出来的文件，证明不了「资源在产物里」
+        // 必须先清缓存：否则命中的是上次解压出来的文件，证明不了「资源在产物里」。
+        // 删不掉就没什么可讨论的——后面那条「dll 已落地」的断言会变成假绿，宁可直接失败。
         if (forceEmbedded && Directory.Exists(native))
         {
-            Directory.Delete(native, recursive: true);
+            try
+            {
+                Directory.Delete(native, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException(
+                    "无法清空内嵌 dll 的缓存目录 " + native + "（" + ex.Message + "）。"
+                    + "不清缓存就无法证明内嵌资源真的在产物里，因此这一条不能降级为警告。");
+            }
         }
 
         var startInfo = new ProcessStartInfo(exe)
