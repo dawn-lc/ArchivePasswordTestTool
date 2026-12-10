@@ -14,6 +14,26 @@ namespace ArchivePasswordTestTool
     /// </summary>
     internal static class Sync
     {
+        /// <summary>明文传输提示是否已经发过（只提醒一次；用网关而不是 bool 字段保证并发安全）</summary>
+        private static int insecureWarned;
+
+        /// <summary>
+        /// 地址会把密码以明文送出网络时提醒一次。
+        /// <para>
+        /// 只在真正要发请求时调用：未配置服务的默认启动不会碰到这条路径。
+        /// 用 <see cref="Interlocked.Exchange(ref int, int)"/> 做网关，工作进程/并行路径下也只打一行。
+        /// </para>
+        /// </summary>
+        private static void WarnIfInsecure(string url)
+        {
+            if (!OnlineService.ShouldWarnInsecure(url) || Interlocked.Exchange(ref insecureWarned, 1) != 0)
+            {
+                return;
+            }
+
+            Ui.WriteWarning(string.Format(Resources.OnlineInsecureTransport, Ui.Escape(url)));
+        }
+
         /// <summary>
         /// 在线服务是否已配置真实地址：默认值是占位地址（回环保留端口），
         /// 视为"未部署服务"。调用方用它决定是否值得去读材料。
@@ -35,6 +55,7 @@ namespace ArchivePasswordTestTool
         {
             try
             {
+                WarnIfInsecure(url);
                 AnsiConsole.MarkupLine(string.Format(Resources.OnlineQueryRequesting, material.Id));
 
                 var password = OnlineService.QueryPassword(url, material.Id);
@@ -64,6 +85,7 @@ namespace ArchivePasswordTestTool
 
             try
             {
+                WarnIfInsecure(url);
                 AnsiConsole.MarkupLine(Resources.OnlineReportSending);
                 string? serverId = OnlineService.ReportPassword(url, material, password, found);
 

@@ -363,28 +363,6 @@ public sealed class OnlineServiceTests(TestDataFixture fx)
     private static string NormalizeWhitespace(string text) =>
         string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    private static (int ExitCode, string Output) RunWithApi(string arguments)
-    {
-        var startInfo = new ProcessStartInfo(TestPaths.MainExePath, arguments)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            // 主程序在输出重定向时把 stdout/stderr 改为 UTF-8（见 Program.Main）
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-
-        using var process = Process.Start(startInfo);
-        Assert.NotNull(process);
-
-        var stdoutTask = process!.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-
-        Assert.True(process.WaitForExit(60_000), $"主程序执行超时：{arguments}");
-        var output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
-
-        return (process.ExitCode, output);
-    }
+    private static (int ExitCode, string Output) RunWithApi(string arguments) =>
+        TestProcessRunner.Run(arguments, TestProcessRunner.DefaultTimeoutMilliseconds);
 }

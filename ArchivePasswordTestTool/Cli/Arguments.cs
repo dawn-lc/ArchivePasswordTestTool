@@ -17,10 +17,21 @@ namespace ArchivePasswordTestTool
         public static bool StartupParametersCheck(string[] args, string flag) =>
             !string.IsNullOrEmpty(GetParameter(args, flag, string.Empty));
 
-        /// <summary>读取 Flag 的值；缺 Flag/缺值/转换失败时返回 <paramref name="defaultValue" /></summary>
+        /// <summary>
+        /// 读取 Flag 的值；缺 Flag/缺值/转换失败时返回 <paramref name="defaultValue" />
+        /// <para>
+        /// 匹配 Flag 名时忽略大小写，与 <c>Options.HasFlag</c> 保持一致：
+        /// 同一份命令行里 <c>-noquery</c> 能识别而 <c>-d dict.txt</c> 不识别，属于最难解释的那类失败。
+        /// Windows 上用户手打参数混大小写是常态。
+        /// </para>
+        /// </summary>
         public static T GetParameter<T>(string[] args, string flag, T defaultValue)
         {
-            int index = Array.IndexOf(args, "-" + flag);
+            string expected = "-" + flag;
+            int index = Array.FindIndex(
+                args,
+                argument => argument.Equals(expected, StringComparison.OrdinalIgnoreCase));
+
             if (index < 0 || index + 1 >= args.Length || args[index + 1].Length == 0)
             {
                 return defaultValue;

@@ -9,16 +9,20 @@ namespace ArchivePasswordTestTool
     ///   Count = 唯一密码数；不再为建集合先扫一遍、再用流读第二遍（省一次全文件 I/O）；
     /// - 消费按游标推进，取走即把槽位置 null：已测试的密码可被 GC 回收，内存随进度递减；
     /// - 文件序服务：重复行仅在首次出现处被服务一次；
-    /// - 多线程安全：Pop 在同一把锁内推进游标。
+    /// - 多线程安全：游标用 <see cref="Interlocked"/> 原子取号，每个槽只会被一个线程领走。
     /// Count 供 Parallel.For(0, Count) 迭代计划使用：迭代数与实际可服务数精确相等。
     /// 消费方：Runner（进程内并行模式）与 MultiProcess（master 分发）。
     /// </summary>
     public sealed class PasswordDictionary : IDisposable
     {
-        private readonly Lock _syncRoot = new();
-
         // 去重后的密码（文件序），消费时按游标推进并把已服务槽位置 null
         private readonly List<string?> _pending;
+
+        /// <summary>
+        /// 下一个待领的槽号（已领数量）。用 Interlocked 推进而不加锁：
+        /// 快筛路径的单候选成本可以低到微秒级，十几个线程在同一把锁上排队，
+        /// 锁争用会占掉可观的比例；而这里需要的只是「每个槽只被领一次」。
+        /// </summary>
         private int _cursor;
 
         /// <summary>唯一密码数（构造期顺序扫描去重后的行数，含在线密码并入的新密码）</summary>
@@ -64,43 +68,41 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 线程安全地取出下一个密码；字典耗尽时返回 null（防御性兜底，正常迭代数等于 Count）
+        /// 取出下一个密码；字典耗尽时返回 null（防御性兜底，正常迭代数等于 Count）
         /// </summary>
         public string? Pop()
         {
-            lock (_syncRoot)
+            while (true)
             {
-                while (_cursor < _pending.Count)
+                // 原子取号：每个槽只会被一个线程领到，因此不存在「两个线程读到同一个密码」
+                int index = Interlocked.Increment(ref _cursor) - 1;
+                if (index >= _pending.Count)
                 {
-                    string? password = _pending[_cursor];
-                    if (password is null)
-                    {
-                        // 已被并发取走（正常路径下不会发生：游标保证每个槽只读一次）
-                        _cursor++;
-                        continue;
-                    }
-
-                    // 取走即释放引用，让已测试的密码可被 GC 回收
-                    _pending[_cursor] = null;
-                    _cursor++;
-                    return password;
+                    return null;
                 }
 
-                return null;
+                string? password = _pending[index];
+                if (password is null)
+                {
+                    // 已被 Dispose 清空（测试结束时才会发生）：继续向后走，不返回假密码
+                    continue;
+                }
+
+                // 领到之后才置空，供 GC 回收已测过的密码
+                _pending[index] = null;
+                return password;
             }
         }
 
         public void Dispose()
         {
-            lock (_syncRoot)
+            for (int i = 0; i < _pending.Count; i++)
             {
-                for (int i = 0; i < _pending.Count; i++)
-                {
-                    _pending[i] = null;
-                }
-
-                _cursor = _pending.Count;
+                _pending[i] = null;
             }
+
+            // 把游标推到末尾，后续 Pop 立刻返回 null 而不必逐个跳过空槽
+            _ = Interlocked.Exchange(ref _cursor, _pending.Count);
         }
     }
 }

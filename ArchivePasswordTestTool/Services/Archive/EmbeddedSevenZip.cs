@@ -101,28 +101,39 @@ namespace ArchivePasswordTestTool
             // 临时名带随机后缀：多进程/多线程同时落地时各自写自己的文件，
             // 不会因 FileShare.None 互相撞车（撞车会表现为随机返回 null）
             string temporary = $"{target}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-            using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                resource.CopyTo(output);
-            }
 
+            // 整段包在 try/finally 里：写文件本身也会失败（磁盘满、杀软拦截、
+            // 目录被占用），而那条路径在 using 块内抛出时根本走不到后面的清理，
+            // 于是 1.9 MB 的半截 .tmp 就留在用户缓存目录里，且下次启动也不会自动清掉。
             try
             {
-                File.Move(temporary, target, overwrite: true);
-                return true;
-            }
-            catch (IOException)
-            {
-                // 另一进程刚写完并占住了目标文件：只要落地结果正确就视为成功
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // 索引器/杀软可能短暂占住目标文件，同上
-            }
+                using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    resource.CopyTo(output);
+                }
 
-            TryDelete(temporary);
-            var settled = new FileInfo(target);
-            return settled.Exists && settled.Length == expectedLength;
+                try
+                {
+                    File.Move(temporary, target, overwrite: true);
+                    return true;
+                }
+                catch (IOException)
+                {
+                    // 另一进程刚写完并占住了目标文件：只要落地结果正确就视为成功
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // 索引器/杀软可能短暂占住目标文件，同上
+                }
+
+                var settled = new FileInfo(target);
+                return settled.Exists && settled.Length == expectedLength;
+            }
+            finally
+            {
+                // 成功改名后临时文件已不存在，TryDelete 是空操作
+                TryDelete(temporary);
+            }
         }
 
         private static Stream? FindResource(string name)

@@ -47,10 +47,9 @@ namespace ArchivePasswordTestTool
                 && dictionaryCount >= MultiProcess.MinPasswordsForMultiProcess
                 && workerProcessCount > 1;
 
-            if (archiveInfo.IsHeaderEncryption)
-            {
-                AnsiConsole.MarkupLine($"[yellow]{Resources.FullyEncryptedArchiveWarning}[/]");
-            }
+            // 「完全加密」提示不在这里打印：Plan 会被调用两次（主路径与快筛耗尽后的复核路径），
+            // 同一条提示就会重复出现，用户会以为触发了两次不同问题。
+            // 发射点移到 Runner 中「执行路径已确定」的地方，由 DiagnosticWiringTests 守住。
 
             if (!useMultiProcess && !archiveInfo.IsHeaderEncryption && !skipContextPool)
             {

@@ -236,15 +236,25 @@ namespace ArchivePasswordTestTool
     internal sealed unsafe partial class TestExtractCallback : IArchiveExtractCallback, ICryptoGetTextPassword
     {
         private readonly string _password;
-        private OperationResult _lastOperationResult = OperationResult.OK;
         private readonly List<DummyOutStream> _outStreams = [];
+
+        // 逐条目累计结果，不能只留最后一次：
+        // 7-Zip 对每个条目各调一次 SetOperationResult，而它在测试模式下对「部分条目 CRC 失败」
+        // 仍返回 S_OK。若只记最后一条，一个前段损坏、末段正常的归档就会被判成「密码正确」——
+        // 用户拿到的是「密码找到了」，而实际上解不开的是文件本身。
+        private int _observedEntries;
+        private OperationResult _firstFailure = OperationResult.OK;
 
         public TestExtractCallback(string password)
         {
             _password = password;
         }
 
-        public OperationResult LastOperationResult => _lastOperationResult;
+        /// <summary>每个条目都成功才算成功；一个条目都没跑过不算成功（没验证过任何东西）</summary>
+        public bool AllEntriesSucceeded => _observedEntries > 0 && _firstFailure == OperationResult.OK;
+
+        /// <summary>首个非 OK 的条目结果，供诊断与测试断言；全部成功时为 <see cref="OperationResult.OK"/></summary>
+        public OperationResult FirstFailure => _firstFailure;
 
         public int SetTotal(ulong total)
         {
@@ -285,7 +295,13 @@ namespace ArchivePasswordTestTool
         public int SetOperationResult(OperationResult operationResult)
         {
             ComTrace.Write($"TestExtractCallback.SetOperationResult result={operationResult}");
-            _lastOperationResult = operationResult;
+            _observedEntries++;
+
+            if (operationResult != OperationResult.OK && _firstFailure == OperationResult.OK)
+            {
+                _firstFailure = operationResult;
+            }
+
             return 0; // S_OK
         }
 

@@ -10,7 +10,8 @@ namespace ArchivePasswordTestTool
     /// </summary>
     internal static class ParallelismLimit
     {
-        private const string EnvVar = "APTT_PARALLELISM";
+        /// <summary>总并发上限的环境变量名（外部契约：名字不随代码风格改）</summary>
+        internal const string EnvVar = "APTT_PARALLELISM";
 
         /// <summary>用户指定的上限；未设置、非法或非正数时返回 <see langword="null" /></summary>
         internal static int? FromEnvironment =>

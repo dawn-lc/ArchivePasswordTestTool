@@ -264,15 +264,22 @@ namespace ArchivePasswordTestTool
                 ? HttpTransport.CreateClient(Timeout)
                 : HttpTransport.CreateStandardClient(Timeout);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            // 降级通道禁用自动重定向，改由白名单逐跳跟随（见 RedirectPolicy）。
+            // 标准通道交给传输层自动跟随（证书链与主机名都校验过，目标不可能被改写）。
+            using var response = HttpTransport.SendFollowingRedirects(
+                http,
+                new Uri(url, UriKind.Absolute),
+                request =>
+                {
+                    request.Headers.Accept.ParseAdd("application/vnd.github+json");
 
-            if (withAuth)
-            {
-                GitHubAuth.Apply(request);
-            }
+                    if (withAuth)
+                    {
+                        GitHubAuth.Apply(request);
+                    }
+                },
+                restrictToGitHubHosts: useEmptySni);
 
-            using var response = http.Send(request, HttpCompletionOption.ResponseContentRead);
             string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
 
             if (!response.IsSuccessStatusCode)

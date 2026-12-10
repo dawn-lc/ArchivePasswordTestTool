@@ -41,6 +41,17 @@ namespace ArchivePasswordTestTool
         /// <summary>已下载并校验通过、等待下次启动应用</summary>
         public const string ReadySuffix = ".new";
 
+        /// <summary>
+        /// 待应用文件的摘要旁车后缀（内容形如 <c>sha256:HEX</c>）。
+        /// <para>
+        /// 为什么需要它：下载时的 digest 校验只是一句「历史陈述」。<c>.new</c> 要一直在磁盘上
+        /// 躺到下次启动才被执行，这中间它可能被杀软改写、被别的进程覆盖、被手工替换。
+        /// 替换自身之前重新对一遍摘要，把「当时验过」变成「现在仍然正确」。
+        /// 代价是启动时多读一遍几 MB 的文件，只在确实有待应用更新时才发生。
+        /// </para>
+        /// </summary>
+        public const string ReadyDigestSuffix = ".new.sha256";
+
         /// <summary>应用期间备份的旧版本，用于失败回滚与重启后清理</summary>
         public const string BackupSuffix = ".old";
 
@@ -53,7 +64,62 @@ namespace ArchivePasswordTestTool
 
         public static string ReadyPath => ExecutablePath + ReadySuffix;
 
+        public static string ReadyDigestPath => ExecutablePath + ReadyDigestSuffix;
+
         public static string BackupPath => ExecutablePath + BackupSuffix;
+
+        /// <summary>摘要旁车里使用的算法前缀，与 GitHub Release API 的 <c>digest</c> 字段同形</summary>
+        private const string DigestPrefix = "sha256:";
+
+        /// <summary>写入摘要旁车（形如 <c>sha256:HEX</c>），供下次启动替换前核对</summary>
+        public static void WriteDigest(string path, string hex) =>
+            File.WriteAllText(path, DigestPrefix + hex.ToUpperInvariant());
+
+        /// <summary>读摘要旁车；缺失、格式不对或算不了都返回 null（调用方一律当作不可信）</summary>
+        private static string? ReadDigest(string path)
+        {
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    return null;
+                }
+
+                string text = File.ReadAllText(path).Trim();
+                if (text.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    text = text[DigestPrefix.Length..];
+                }
+
+                return text.Length == 64 && text.All(Uri.IsHexDigit) ? text : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>待应用文件是否仍然与旁车记录一致（不能只靠「文件存在」判可应用）</summary>
+        public static bool ReadyMatchesDigest(string readyPath, string digestPath)
+        {
+            string? expected = ReadDigest(digestPath);
+            if (expected is null || !File.Exists(readyPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                using var stream = File.OpenRead(readyPath);
+                string actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+                return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                // 读不了（被独占锁定、权限变化等）同样视为不可信
+                return false;
+            }
+        }
 
         /// <summary>静默删除（文件可能被占用或不存在，失败不影响主流程）</summary>
         public static void TryDelete(string path)
@@ -143,10 +209,21 @@ namespace ArchivePasswordTestTool
         {
             string executable = ExecutablePath;
             string ready = ReadyPath;
+            string digest = ReadyDigestPath;
             string backup = BackupPath;
 
             if (!File.Exists(ready))
             {
+                return false;
+            }
+
+            // 替换自身之前再对一次摘要：文件可能在这段时间里被改过。
+            // 对不上就丢弃，下次检查会重新下载——总比装上一个来路不明的二进制好。
+            if (!ReadyMatchesDigest(ready, digest))
+            {
+                TryDelete(ready);
+                TryDelete(digest);
+                Ui.WriteWarning(Resources.UpgradeReadyRejected);
                 return false;
             }
 
@@ -164,6 +241,7 @@ namespace ArchivePasswordTestTool
             try
             {
                 File.Move(ready, executable);
+                TryDelete(digest);   // 已应用：旁车不再需要，留着只会误导下次判断
 
                 var startInfo = new ProcessStartInfo(executable)
                 {
@@ -523,6 +601,12 @@ namespace ArchivePasswordTestTool
                     }
 
                     PendingUpdate.TryDelete(PendingUpdate.ReadyPath);
+                    PendingUpdate.TryDelete(PendingUpdate.ReadyDigestPath);
+
+                    // 先写旁车再改名：中途失败时宁可只剩一个「无摘要的 .new」——
+                    // 那种状态会被应用前的核对判为不可信并丢弃，比「有 .new 无摘要」之外的
+                    // 任何组合都安全（不会出现「按旧摘要验新文件」）。
+                    PendingUpdate.WriteDigest(PendingUpdate.ReadyDigestPath, result.Sha256!);
                     File.Move(downloading, PendingUpdate.ReadyPath);
 
                     return new UpdateOutcome { Tag = tag, HtmlUrl = info.HtmlUrl, Ready = true };
@@ -532,6 +616,7 @@ namespace ArchivePasswordTestTool
                     // 目录只读（如装在 Program Files）、磁盘满等：收走半截文件，
                     // 失败原因留到结束时提示
                     PendingUpdate.TryDelete(PendingUpdate.DownloadingPath);
+                    PendingUpdate.TryDelete(PendingUpdate.ReadyDigestPath);
 
                     return new UpdateOutcome { Tag = tag, HtmlUrl = info.HtmlUrl, Error = ex.Message };
                 }

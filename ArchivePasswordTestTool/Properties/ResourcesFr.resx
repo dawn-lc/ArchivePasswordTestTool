@@ -346,6 +346,9 @@ Veuillez d'abord télécharger et installer 7-Zip.</value>
   <data name="OnlineQueryEmpty" xml:space="preserve">
     <value>Le service en ligne n'a aucun enregistrement de mot de passe pour cette archive.</value>
   </data>
+  <data name="OnlineInsecureTransport" xml:space="preserve">
+    <value>L'adresse du service en ligne n'utilise pas HTTPS : les données de l'archive et le mot de passe en clair circulent sans chiffrement sur le réseau : {0}</value>
+  </data>
   <data name="OnlineQueryFailed" xml:space="preserve">
     <value>Échec de la requête de mot de passe en ligne : {0}</value>
   </data>
@@ -399,6 +402,9 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
   </data>
   <data name="WorkerBatchAbandoned" xml:space="preserve">
     <value>{0} mot(s) de passe n'ont pas pu être testés ; relancez l'exécution.</value>
+  </data>
+  <data name="UpgradeReadyRejected" xml:space="preserve">
+    <value>La mise à jour téléchargée ne correspondait plus à son empreinte juste avant l'application ; elle a été supprimée. Elle sera téléchargée à nouveau lors de la prochaine vérification.</value>
   </data>
   <data name="UpgradeUnverifiedChannel" xml:space="preserve">
     <value>La mise à jour {0} a été détectée via une connexion impossible à vérifier entièrement ; la mise à jour automatique a été ignorée. Téléchargez-la manuellement depuis la page des versions.</value>

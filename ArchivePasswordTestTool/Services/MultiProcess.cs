@@ -40,7 +40,8 @@ namespace ArchivePasswordTestTool
         private const string ReadyMarker = "READY";
         private const string StopMarker = "STOP";
         private const string QuitMarker = "QUIT";
-        private const string WorkersEnvVar = "APTT_WORKERS";
+        /// <summary>工作进程数环境变量（环境变量属外部契约，名字不随代码风格改）</summary>
+        internal const string WorkersEnvVar = "APTT_WORKERS";
 
         /// <summary>
         /// 按字典规模推算单批大小，使每个工作进程都能分到活且负载大致均匀。
@@ -62,18 +63,23 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
-        /// 决定工作进程数：APTT_WORKERS 显式指定优先；否则默认逻辑核心数，
-        /// 并在设置了 APTT_PARALLELISM（总并发的语义）时取更小值。
+        /// 决定工作进程数：<c>APTT_WORKERS</c> 显式指定时以它为基准，否则取逻辑核心数；
+        /// 两种情况都要再过一道 <c>APTT_PARALLELISM</c> 的总并发上限。
         /// 返回值 &lt;=1 表示退出多进程模式。
+        /// <para>
+        /// 显式进程数也必须受上限约束：<c>APTT_PARALLELISM</c> 对用户承诺的是「总并发上限」
+        /// （怕降频、怕挤占内存时用）。早期它在显式分支直接返回，于是残留一个
+        /// <c>APTT_WORKERS=16</c> 就能把 <c>APTT_PARALLELISM=1</c> 完全绕过。
+        /// </para>
         /// </summary>
         public static int ResolveWorkerCount()
         {
-            if (int.TryParse(Environment.GetEnvironmentVariable(WorkersEnvVar), out var explicitWorkers) && explicitWorkers > 0)
-            {
-                return explicitWorkers;
-            }
+            int requested = int.TryParse(Environment.GetEnvironmentVariable(WorkersEnvVar), out var explicitWorkers)
+                && explicitWorkers > 0
+                ? explicitWorkers
+                : Environment.ProcessorCount;
 
-            return ParallelismLimit.Apply(Environment.ProcessorCount);
+            return ParallelismLimit.Apply(requested);
         }
 
         /// <summary>
@@ -215,83 +221,100 @@ namespace ArchivePasswordTestTool
                     return FailStartup(ex.ToString());
                 }
 
-                var output = Console.Out;
-                output.WriteLine(ReadyMarker);
-                output.Flush();
-
-                string? line;
-                while ((line = Console.ReadLine()) is not null)
+                // 用 using 管住共享上下文：它有五个出口（STOP / QUIT / 找到密码 /
+                // 输入结束 / 异常），逐个写释放必然漏。漏掉时归档文件句柄与 COM 对象
+                // 会一直活到进程退出——worker 进程虽短，但主进程会在等待回复期间
+                // 持有这些句柄，杀软/备份工具就锁不上文件。
+                using (sharedContext)
                 {
-                    if (line == StopMarker)
-                    {
-                        return 0;
-                    }
-
-                    if (line == QuitMarker)
-                    {
-                        return 1;
-                    }
-
-                    List<string>? batch;
-                    try
-                    {
-                        batch = JsonSerializer.Deserialize(line, WorkerJsonContext.Default.ListString);
-                    }
-                    catch (JsonException)
-                    {
-                        continue;
-                    }
-
-                    if (batch is null || batch.Count == 0)
-                    {
-                        continue;
-                    }
-
-                    int tested = 0;
-                    string? found = null;
-
-                    foreach (var password in batch)
-                    {
-                        bool ok;
-                        try
-                        {
-                            if (sharedContext != null)
-                            {
-                                ok = sharedContext.TestPassword(password);
-                            }
-                            else
-                            {
-                                using var context = new ArchiveContext(dllPath, archivePath, password, info);
-                                ok = context.TestPassword(password);
-                            }
-                        }
-                        catch (ArchivePasswordException)
-                        {
-                            // 与进程内路径一致：密码错误（header/全加密包在 Open 阶段校验）
-                            ok = false;
-                        }
-
-                        tested++;
-                        if (ok)
-                        {
-                            found = password;
-                            break;
-                        }
-                    }
-
-                    WriteReply(new WorkerBatchReply { Tested = tested, Found = found });
-                    if (found is not null)
-                    {
-                        return 0;
-                    }
+                    return ServeBatches(dllPath, archivePath, info, sharedContext);
                 }
-
-                return 1;
             }
             catch (Exception ex)
             {
                 return FailStartup(ex.ToString());
             }
+        }
+
+        /// <summary>协议主循环：逐批读密码、逐个测试、逐批回复。退出码见 <see cref="RunWorker"/></summary>
+        private static int ServeBatches(
+            string dllPath,
+            string archivePath,
+            ArchiveInfo info,
+            ArchiveContext? sharedContext)
+        {
+            var output = Console.Out;
+            output.WriteLine(ReadyMarker);
+            output.Flush();
+
+            string? line;
+            while ((line = Console.ReadLine()) is not null)
+            {
+                if (line == StopMarker)
+                {
+                    return 0;
+                }
+
+                if (line == QuitMarker)
+                {
+                    return 1;
+                }
+
+                List<string>? batch;
+                try
+                {
+                    batch = JsonSerializer.Deserialize(line, WorkerJsonContext.Default.ListString);
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+
+                if (batch is null || batch.Count == 0)
+                {
+                    continue;
+                }
+
+                int tested = 0;
+                string? found = null;
+
+                foreach (var password in batch)
+                {
+                    bool ok;
+                    try
+                    {
+                        if (sharedContext != null)
+                        {
+                            ok = sharedContext.TestPassword(password);
+                        }
+                        else
+                        {
+                            using var context = new ArchiveContext(dllPath, archivePath, password, info);
+                            ok = context.TestPassword(password);
+                        }
+                    }
+                    catch (ArchivePasswordException)
+                    {
+                        // 与进程内路径一致：密码错误（header/全加密包在 Open 阶段校验）
+                        ok = false;
+                    }
+
+                    tested++;
+                    if (ok)
+                    {
+                        found = password;
+                        break;
+                    }
+                }
+
+                WriteReply(new WorkerBatchReply { Tested = tested, Found = found });
+                if (found is not null)
+                {
+                    return 0;
+                }
+            }
+
+            return 1;
         }
 
         private static void WorkerLoop(

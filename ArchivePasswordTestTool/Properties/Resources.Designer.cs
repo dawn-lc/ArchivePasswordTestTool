@@ -904,6 +904,17 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
+        ///   查找类似 The online service address is not HTTPS 的本地化字符串。
+        /// </summary>
+        public static string OnlineInsecureTransport
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("OnlineInsecureTransport", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 Reporting found password to online service... 的本地化字符串。
         /// </summary>
         public static string OnlineReportSending
@@ -1318,6 +1329,17 @@ namespace ArchivePasswordTestTool.Properties
             get
             {
                 return EmbeddedResourceManager.GetString("UpgradeReadyForNextLaunch", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 The downloaded update no longer matched its digest 的本地化字符串。
+        /// </summary>
+        public static string UpgradeReadyRejected
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("UpgradeReadyRejected", resourceCulture);
             }
         }
 

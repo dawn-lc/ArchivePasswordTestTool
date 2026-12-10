@@ -28,6 +28,38 @@ namespace ArchivePasswordTestTool
         private const int RequestTimeoutSeconds = 5;
 
         /// <summary>
+        /// 该地址是否会把敏感内容以明文送出网络（需要提示用户）。
+        /// <para>
+        /// 回传的请求体里是验证材料 + <b>明文密码</b>：一旦地址不是 https 且不是环回，
+        /// 整条链路都可在网上读到，而用户看到的「成功」与加密传输完全一样。
+        /// 环回地址不出网卡，https 已加密，两者都不该打扰用户。
+        /// </para>
+        /// <para>
+        /// 用 Uri 解析而不是字符串前缀判断：<c>HTTPS://</c>、大小写、首尾空白都应当正确归到安全一侧。
+        /// 解析失败时按「不安全」处理——地址都看不懂，不应该假设它是安全的。
+        /// </para>
+        /// </summary>
+        public static bool ShouldWarnInsecure(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return false;
+            }
+
+            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+            {
+                return true;
+            }
+
+            if (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return !uri.IsLoopback;
+        }
+
+        /// <summary>
         /// 统一由 <see cref="HttpTransport"/> 构造（出站请求都带版本标识的 User-Agent）。
         /// 这里必须用标准 TLS 客户端而不能复用更新检查那条「空 SNI」路径：
         /// 本服务地址可由 -Api 指向任意端点，空 SNI 会豁免证书域名不匹配，

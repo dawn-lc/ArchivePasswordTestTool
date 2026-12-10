@@ -346,6 +346,9 @@
   <data name="OnlineQueryEmpty" xml:space="preserve">
     <value>В онлайн-сервисе нет записи пароля для этого архива.</value>
   </data>
+  <data name="OnlineInsecureTransport" xml:space="preserve">
+    <value>Адрес онлайн-сервиса не использует HTTPS: материалы архива и пароль в открытом виде передаются по сети без шифрования: {0}</value>
+  </data>
   <data name="OnlineQueryFailed" xml:space="preserve">
     <value>Сбой запроса онлайн-пароля: {0}</value>
   </data>
@@ -399,6 +402,9 @@
   </data>
   <data name="WorkerBatchAbandoned" xml:space="preserve">
     <value>Не удалось проверить {0} паролей; запустите проверку снова.</value>
+  </data>
+  <data name="UpgradeReadyRejected" xml:space="preserve">
+    <value>Загруженное обновление не совпало с дайджестом непосредственно перед применением и было удалено. При следующей проверке оно будет загружено заново.</value>
   </data>
   <data name="UpgradeUnverifiedChannel" xml:space="preserve">
     <value>Обновление {0} обнаружено через соединение, которое нельзя полностью проверить, поэтому автообновление пропущено. Скачайте файл вручную со страницы релизов.</value>

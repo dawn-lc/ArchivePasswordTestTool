@@ -63,6 +63,35 @@ namespace ArchivePasswordTestTool
         /// <summary>Ctrl+C 是否已被接管（防止连按两次重复替换）</summary>
         private int cancelHandled;
 
+        /// <summary>
+        /// 上一次刷新进度界面的时刻（<see cref="Environment.TickCount64"/>）。
+        /// 高频回调（快筛逐批、多进程逐批 ACK）只需要让界面「看起来在动」，
+        /// 50ms 约等于 20Hz，已高于人眼可分辨的刷新率。
+        /// </summary>
+        private long lastUiRefreshTick;
+
+        /// <summary>两次进度界面刷新之间的最小间隔</summary>
+        private const int UiRefreshIntervalMilliseconds = 50;
+
+        /// <summary>
+        /// 取得本次的回调是否应该刷新界面（多线程调用）。
+        /// 计数与最终进度必须照收，只有渲染被节流——否则大字典下每秒几百次
+        /// 刷新会把 Spectre 内部的渲染锁变成瓶颈。
+        /// </summary>
+        private bool TryAcquireUiRefresh()
+        {
+            long now = Environment.TickCount64;
+            long last = Interlocked.Read(ref lastUiRefreshTick);
+
+            if (now - last < UiRefreshIntervalMilliseconds)
+            {
+                return false;
+            }
+
+            // 只有一个线程能把时刻推进到新值，其余线程直接放弃本次刷新
+            return Interlocked.CompareExchange(ref lastUiRefreshTick, now, last) == last;
+        }
+
         /// <summary>执行测试主流程并返回退出码（0 成功 / 1 出错）</summary>
         public int Run()
         {
@@ -218,6 +247,14 @@ namespace ArchivePasswordTestTool
                     hashComputed ? archiveHash : null,
                     dictionaryPath,
                     dictionaryCount);
+
+                // 「完全加密」提示的唯一发射点：执行路径到这里已经确定，下一次 Plan 调用
+                // （快筛耗尽后的复核）不会再打印一次。Plan 每次调用都打印时，同一条警告
+                // 会随路径不同出现一到两次，用户无法判断是不是两个不同的问题。
+                if (archiveInfo.IsHeaderEncryption)
+                {
+                    Ui.WriteWarning(Resources.FullyEncryptedArchiveWarning);
+                }
 
                 // 在跑本方案之前给一次改用 hashcat 的机会：只有「可导出 + 有显卡」时才会
                 // 打扰用户（详见 HashcatAdvisor）。返回 true 表示已有结论，不再跑本方案。
@@ -484,9 +521,14 @@ namespace ArchivePasswordTestTool
                                 parallelism,
                                 delta =>
                                 {
-                                    _ = Interlocked.Add(ref testedCount, delta);
-                                    testProgressBar.Increment(delta);
-                                    ConsoleTitle.ShowProgress(Resources.TestingPasswordProgress, testProgressBar.Value, testProgressBar.MaxValue);
+                                    long tested = Interlocked.Add(ref testedCount, delta);
+
+                                    // 快筛侧同理：回调频率由并行度与字典大小决定，界面按固定节奏刷新
+                                    if (TryAcquireUiRefresh())
+                                    {
+                                        testProgressBar.Value = Math.Min(tested, testProgressBar.MaxValue);
+                                        ConsoleTitle.ShowProgress(Resources.TestingPasswordProgress, testProgressBar.Value, testProgressBar.MaxValue);
+                                    }
                                 });
 
                             // 超长密码无法走快速路径，与命中候选一起交给 7-Zip 权威确认
@@ -841,9 +883,16 @@ namespace ArchivePasswordTestTool
                         workerCount,
                         onTested: acked =>
                         {
-                            _ = Interlocked.Add(ref testedCount, acked);
-                            testProgressBar.Increment(acked);
-                            ConsoleTitle.ShowProgress(Resources.TestingPasswordProgress, testProgressBar.Value, testProgressBar.MaxValue);
+                            long tested = Interlocked.Add(ref testedCount, acked);
+
+                            // 每个 worker 每批 ACK 一次，大字典下就是每秒几百次回调。
+                            // 计数必须逐次累加，但界面不必跟着跳：Spectre 的进度条内部有锁，
+                            // 每秒几百次刷新除了拖慢渲染什么也得不到（人眼分辨不出 20Hz 以上）。
+                            if (TryAcquireUiRefresh())
+                            {
+                                testProgressBar.Value = Math.Min(tested, testProgressBar.MaxValue);
+                                ConsoleTitle.ShowProgress(Resources.TestingPasswordProgress, testProgressBar.Value, testProgressBar.MaxValue);
+                            }
                         },
                         onFound: password =>
                         {

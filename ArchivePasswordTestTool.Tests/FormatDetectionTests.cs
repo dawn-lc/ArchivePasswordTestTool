@@ -136,4 +136,38 @@ public sealed class FormatDetectionTests(TestDataFixture fx, ITestOutputHelper o
         Assert.Equal(SevenZipGuids.CLSID_CFormatRar5, format);
         Assert.True(offset > 0, $"RAR SFX 的签名偏移应大于 0，实际 {offset}");
     }
+
+    /// <summary>
+    /// 同名文件被替换后，缓存的格式与偏移必须失效。
+    /// <para>
+    /// 缓存若只按路径做键，重新下载或重建样本后会一直沿用旧结论，然后拿一个错误的
+    /// 签名偏移去打开新文件——表现为「格式不对」或「结构损坏」，与真实原因无关，
+    /// 排查时几乎不可能想到是缓存。
+    /// </para>
+    /// <para>
+    /// 两次写入刻意保持**相同长度**：长度相同就不会靠长度差异碰巧失效，只有
+    /// 「内容 + 修改时间」这一路生效才可能通过。
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void CacheInvalidatesWhenSameNameFileIsReplaced()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"ApttCache{Guid.NewGuid():N}.bin");
+        try
+        {
+            File.WriteAllBytes(path, [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00]);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-2));
+            Assert.Equal(SevenZipGuids.CLSID_CFormatZip, DetectArchiveFormat(path).Format);
+
+            // 等长、不同格式
+            File.WriteAllBytes(path, [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+
+            Assert.Equal(SevenZipGuids.CLSID_CFormat7z, DetectArchiveFormat(path).Format);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

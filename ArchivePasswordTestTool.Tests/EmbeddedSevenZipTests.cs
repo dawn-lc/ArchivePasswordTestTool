@@ -90,11 +90,34 @@ public sealed class EmbeddedSevenZipTests
     {
         ArchivePasswordTestTool.EmbeddedSevenZip.TryExtractDll();
 
-        var leftovers = Directory
-            .EnumerateFiles(ArchivePasswordTestTool.EmbeddedSevenZip.CacheDirectory, "*.tmp")
-            .ToList();
+        Assert.Empty(LeftoverTemps());
+    }
 
-        Assert.Empty(leftovers);
+    /// <summary>
+    /// 收集缓存目录里的 .tmp 残留，最多等 3 秒。
+    /// <para>
+    /// 断言的是「最终不残留」而不是「此刻没有」：缓存目录是进程级共享的，
+    /// 别的测试类或子进程可能正在写自己的临时文件，取瞬时快照会把在途文件误判成泄漏
+    /// （跑得越快越容易踩，属于随机失败）。真实泄漏不会自己消失，多等几秒照样抓得到。
+    /// </para>
+    /// </summary>
+    private static List<string> LeftoverTemps(int settleMilliseconds = 3000)
+    {
+        long deadline = Environment.TickCount64 + settleMilliseconds;
+
+        while (true)
+        {
+            var leftovers = Directory
+                .EnumerateFiles(ArchivePasswordTestTool.EmbeddedSevenZip.CacheDirectory, "*.tmp")
+                .ToList();
+
+            if (leftovers.Count == 0 || Environment.TickCount64 >= deadline)
+            {
+                return leftovers;
+            }
+
+            Thread.Sleep(50);
+        }
     }
 
     [Fact]
@@ -117,6 +140,6 @@ public sealed class EmbeddedSevenZipTests
 
         string dll = results[0]!;
         Assert.Equal(expected, new FileInfo(dll).Length);
-        Assert.Empty(Directory.EnumerateFiles(ArchivePasswordTestTool.EmbeddedSevenZip.CacheDirectory, "*.tmp"));
+        Assert.Empty(LeftoverTemps());
     }
 }

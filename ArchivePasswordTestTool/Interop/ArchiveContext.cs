@@ -440,7 +440,17 @@ namespace ArchivePasswordTestTool
                         return false;
                     }
 
-                    return callback.LastOperationResult == OperationResult.OK;
+                    // 必须「每个条目都成功」：7-Zip 在测试模式下对部分条目失败仍返回 S_OK，
+                    // 而 Extract 的返回码同样不反映逐条目结果。只取最后一个条目的结果时，
+                    // 「第一个条目损坏、最后一个正常」的归档会被判成密码正确——
+                    // 那是把「你的文件坏了」说成「密码找到了」，属于最不该出现的错误方向。
+                    if (!callback.AllEntriesSucceeded)
+                    {
+                        ComTrace.Write($"TestPassword 判定失败：条目结果={callback.FirstFailure}");
+                        return false;
+                    }
+
+                    return true;
                 }
                 finally
                 {

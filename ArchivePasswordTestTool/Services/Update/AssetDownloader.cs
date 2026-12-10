@@ -22,9 +22,16 @@ namespace ArchivePasswordTestTool
         /// <summary>失败原因（直接展示给用户）</summary>
         public string? Error { get; init; }
 
+        /// <summary>
+        /// 校验通过时算出的 sha256（大写十六进制）。只有调用方确实需要落旁车时才用得上，
+        /// 但它不需要额外代价：校验本来就要把整份文件哈希一遍。
+        /// </summary>
+        public string? Sha256 { get; init; }
+
         public bool Success => Failure == AssetDownloadFailure.None;
 
-        public static AssetDownloadResult Ok() => new() { Failure = AssetDownloadFailure.None };
+        public static AssetDownloadResult Ok(string sha256) =>
+            new() { Failure = AssetDownloadFailure.None, Sha256 = sha256 };
 
         public static AssetDownloadResult Fail(AssetDownloadFailure failure, string error) =>
             new() { Failure = failure, Error = error };
@@ -75,8 +82,8 @@ namespace ArchivePasswordTestTool
 
             try
             {
-                Verify(destination, asset);
-                return AssetDownloadResult.Ok();
+                string sha256 = Verify(destination, asset);
+                return AssetDownloadResult.Ok(sha256);
             }
             catch (Exception ex)
             {
@@ -89,8 +96,9 @@ namespace ArchivePasswordTestTool
         /// 校验已下载的文件：大小（若提供）+ sha256 digest。
         /// 不通过即抛异常——调用方需要的是失败原因，不是布尔值。
         /// </summary>
+        /// <returns>实际算出的 sha256（大写十六进制），供调用方需要时落盘复核</returns>
         /// <exception cref="InvalidDataException">文件为空、大小不符、digest 缺失或不匹配</exception>
-        internal static void Verify(string filePath, GitHubAsset asset)
+        internal static string Verify(string filePath, GitHubAsset asset)
         {
             var file = new FileInfo(filePath);
             if (!file.Exists || file.Length == 0)
@@ -120,6 +128,8 @@ namespace ArchivePasswordTestTool
             {
                 throw new InvalidDataException($"sha256 mismatch: expected {expected}, got {actual}");
             }
+
+            return actual;
         }
 
         /// <summary>
@@ -183,17 +193,25 @@ namespace ArchivePasswordTestTool
                 ? HttpTransport.CreateClient(DownloadTimeout, ConnectTimeout)
                 : HttpTransport.CreateStandardClient(DownloadTimeout, ConnectTimeout);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (acceptOctetStream)
-            {
-                // 必须显式声明：否则 api.github.com 会把资产当元数据返回 JSON（200 却下错东西）
-                request.Headers.Accept.ParseAdd("application/octet-stream");
-            }
+            // 降级通道禁用自动重定向，改由白名单逐跳跟随（见 RedirectPolicy）：
+            // 主机名不校验的通道上，自动跟随等于让对端决定下一跳去哪
+            using var response = HttpTransport.SendFollowingRedirects(
+                http,
+                new Uri(url, UriKind.Absolute),
+                request =>
+                {
+                    if (acceptOctetStream)
+                    {
+                        // 必须显式声明：否则 api.github.com 会把资产当元数据返回 JSON（200 却下错东西）
+                        request.Headers.Accept.ParseAdd("application/octet-stream");
+                    }
 
-            // 资产地址同样是 GitHub 的 API 端点，同样吃匿名配额；带 token 才不会被 403 拦在下载之外
-            GitHubAuth.Apply(request);
+                    // 资产地址同样是 GitHub 的 API 端点，同样吃匿名配额；带 token 才不会被 403 拦在下载之外
+                    GitHubAuth.Apply(request);
+                },
+                restrictToGitHubHosts: useEmptySni,
+                completionOption: HttpCompletionOption.ResponseHeadersRead);
 
-            using var response = http.Send(request, HttpCompletionOption.ResponseHeadersRead);
             _ = response.EnsureSuccessStatusCode();
 
             using var source = response.Content.ReadAsStream();

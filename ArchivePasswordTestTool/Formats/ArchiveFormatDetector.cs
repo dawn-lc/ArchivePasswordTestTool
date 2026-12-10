@@ -29,8 +29,12 @@ namespace ArchivePasswordTestTool
         /// </summary>
         private const int MaxRejectedCandidates = 64;
 
-        // 格式检测按路径缓存：并行场景下多个 context 会重复检测同一文件
-        private static readonly ConcurrentDictionary<string, (Guid Format, long Offset)> FormatDetectionCache = new();
+        // 格式检测缓存：并行场景下多个 context 会重复检测同一文件，因此按路径缓存。
+        // 但键里必须带上文件快照（长度 + 最后写入时间）：同名文件被替换（重新下载、
+        // 测试样本重建、用户换了一份同名包）后，旧的格式与**签名偏移**会一直被沿用，
+        // 然后拿一个错误的偏移去打开新文件——表现为「格式不对」或「结构损坏」，与真实原因无关。
+        // 两次 FileInfo 查询是纯内存元数据读取，比重新扫一遍文件便宜几个数量级。
+        private static readonly ConcurrentDictionary<(string Path, long Length, long WriteTicks), (Guid Format, long Offset)> FormatDetectionCache = new();
 
         private static readonly byte[] Signature7z = [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C];
         private static readonly byte[] SignatureRar4 = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
@@ -74,8 +78,24 @@ namespace ArchivePasswordTestTool
         public static (Guid Format, long Offset) DetectArchiveFormat(string filePath)
         {
             string fullPath = Path.GetFullPath(filePath);
+            (string Path, long Length, long WriteTicks) key = (fullPath, 0, 0);
 
-            if (FormatDetectionCache.TryGetValue(fullPath, out (Guid Format, long Offset) cached))
+            // 先取一次元数据快照。读不到（文件不存在/权限）时留 0：此时探测必然失败，
+            // 失败结果不写缓存，因此不会留下「这个路径不是归档」的假结论。
+            try
+            {
+                var info = new FileInfo(fullPath);
+                if (info.Exists)
+                {
+                    key = (fullPath, info.Length, info.LastWriteTimeUtc.Ticks);
+                }
+            }
+            catch (Exception)
+            {
+                key = (fullPath, 0, 0);
+            }
+
+            if (FormatDetectionCache.TryGetValue(key, out (Guid Format, long Offset) cached))
             {
                 return cached;
             }
@@ -93,7 +113,7 @@ namespace ArchivePasswordTestTool
                 return (Guid.Empty, 0);
             }
 
-            return FormatDetectionCache.GetOrAdd(fullPath, detected);
+            return FormatDetectionCache.GetOrAdd(key, detected);
         }
 
         /// <summary>真正的检测动作：读头部，必要时扫描签名。异常由调用方决定是否记为结论</summary>
