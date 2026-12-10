@@ -17,7 +17,21 @@ public sealed class LocalizationTests
     /// 受支持语言，对应 Properties 目录下的 resx 文件。
     /// 新增语言时需同时补 resx、csproj 的 LogicalName 与本表。
     /// </summary>
-    private static readonly string[] SupportedCultures = ["en", "zh-CN", "ja", "fr", "ru"];
+    public static readonly string[] SupportedCultures = ["en", "zh-CN", "ja", "fr", "ru"];
+
+    /// <summary>每个受支持语言一份数据行：让「新增语言只改 SupportedCultures」就自动生效</summary>
+    public static IEnumerable<object[]> AllCultures =>
+        SupportedCultures.Select(culture => new object[] { culture });
+
+    /// <summary>
+    /// 需要与中性资源逐项比对的语言（不含英文本身）。
+    /// <para>
+    /// 用 <see cref="MemberDataAttribute"/> 而不是逐条 <c>[InlineData]</c>：两份并列的清单必然漂移，
+    /// 新增语言时只改一边，另一边的用例就静默地不再覆盖新语言。
+    /// </para>
+    /// </summary>
+    public static IEnumerable<object[]> SatelliteCultures =>
+        SupportedCultures.Where(culture => culture != "en").Select(culture => new object[] { culture });
 
     private static readonly string PropertiesDir =
         Path.Combine(TestPaths.RepoRoot, "ArchivePasswordTestTool", "Properties");
@@ -49,10 +63,7 @@ public sealed class LocalizationTests
     }
 
     [Theory]
-    [InlineData("zh-CN")]
-    [InlineData("ja")]
-    [InlineData("fr")]
-    [InlineData("ru")]
+    [MemberData(nameof(SatelliteCultures))]
     public void SatelliteResxHasSameKeysAsNeutral(string culture)
     {
         var neutral = LoadResx("en");
@@ -66,10 +77,7 @@ public sealed class LocalizationTests
     }
 
     [Theory]
-    [InlineData("zh-CN")]
-    [InlineData("ja")]
-    [InlineData("fr")]
-    [InlineData("ru")]
+    [MemberData(nameof(SatelliteCultures))]
     public void SatelliteResxPreservesFormatPlaceholders(string culture)
     {
         var neutral = LoadResx("en");
@@ -171,11 +179,7 @@ public sealed class LocalizationTests
     /// </para>
     /// </summary>
     [Theory]
-    [InlineData("en")]
-    [InlineData("zh-CN")]
-    [InlineData("ja")]
-    [InlineData("fr")]
-    [InlineData("ru")]
+    [MemberData(nameof(AllCultures))]
     public void HashcatOfferDetailFormatsWithOneArgument(string culture)
     {
         string? template = EmbeddedResourceManager.GetString("HashcatOfferDetail", new CultureInfo(culture));
@@ -190,8 +194,10 @@ public sealed class LocalizationTests
     [Fact]
     public void DesignerPropertiesCoverAllNeutralKeys()
     {
-        // Resources.Designer.cs 是手工维护的（无 VS 设计器自动同步），
-        // 新增 resx 键后若忘了加属性，代码里就无法引用，只能硬编码字符串
+        // Resources.Designer.cs 是手工维护的（无 VS 设计器自动同步），两边必须一一对应：
+        //   · resx 有而 Designer 没有 → 代码里无法强类型引用，只能硬编码字符串；
+        //   · Designer 有而 resx 没有 → 属性取到 null，调用方拿到空串，而编译期毫无提示。
+        // 第二个方向曾经真的漏过（删掉一个资源键时忘了删属性），只查单向就查不出来。
         var designerPath = Path.Combine(PropertiesDir, "Resources.Designer.cs");
         string designer = File.ReadAllText(designerPath);
 
@@ -199,14 +205,25 @@ public sealed class LocalizationTests
             .Select(match => match.Groups[1].Value)
             .ToHashSet(StringComparer.Ordinal);
 
-        var missing = LoadResx("en").Keys
+        var keys = LoadResx("en").Keys.ToHashSet(StringComparer.Ordinal);
+
+        var missing = keys
             .Where(key => !properties.Contains(key))
             .OrderBy(key => key)
+            .ToArray();
+
+        var orphaned = properties
+            .Where(name => !keys.Contains(name))
+            .OrderBy(name => name)
             .ToArray();
 
         Assert.True(
             missing.Length == 0,
             "resx 中存在 Designer 未暴露的键（无法在代码中强类型引用）：\n  " + string.Join("\n  ", missing));
+
+        Assert.True(
+            orphaned.Length == 0,
+            "Designer 中存在 resx 已删除的属性（取值恒为 null）：\n  " + string.Join("\n  ", orphaned));
     }
 
     /// <summary>
