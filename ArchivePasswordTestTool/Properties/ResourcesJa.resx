@@ -397,6 +397,15 @@
   <data name="UpgradeReadyForNextLaunch" xml:space="preserve">
     <value>新しいバージョンをダウンロードしました。今回の実行終了時に自動で更新されます。</value>
   </data>
+  <data name="WorkerBatchAbandoned" xml:space="preserve">
+    <value>{0} 件のパスワードを検証できませんでした。もう一度実行してください。</value>
+  </data>
+  <data name="UpgradeUnverifiedChannel" xml:space="preserve">
+    <value>更新 {0} は完全には検証できない接続で検出されたため、自動更新をスキップしました。リリースページから手動でダウンロードしてください。</value>
+  </data>
+  <data name="HashcatReleaseUnverified" xml:space="preserve">
+    <value>hashcat のリリース情報を完全には検証できなかったため、自動インストールをスキップしました。https://github.com/{0}/releases から手動でダウンロードし、{1} に展開してください（フォルダ名はバージョン番号）。証明書を検証できるネットワークで再試行することもできます。</value>
+  </data>
   <data name="UpgradeApplied" xml:space="preserve">
     <value>{0} に更新しました。</value>
   </data>

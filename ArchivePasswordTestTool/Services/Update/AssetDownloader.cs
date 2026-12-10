@@ -55,8 +55,8 @@ namespace ArchivePasswordTestTool
         /// </summary>
         private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 
-        /// <summary>TLS 模式顺序：空 SNI 优先，失败回退标准握手</summary>
-        private static readonly bool[] TlsModes = [true, false];
+        /// <summary>TLS 模式顺序：标准握手优先，失败再退降级通道（与查询顺序一致）</summary>
+        private static readonly bool[] TlsModes = [false, true];
 
         /// <summary>
         /// 下载并校验。失败时目标文件已被清理，不留半截文件。
@@ -131,8 +131,10 @@ namespace ArchivePasswordTestTool
         /// 而 <c>api.github.com</c> 可用（实测：能查到新版本、却卡在下载握手）。
         /// </para>
         /// <para>
-        /// 两种 TLS 模式：空 SNI 优先（防按域名嗅探），失败回退标准握手。不对称就会出现
-        /// 「发现得了却下不下来」。空 SNI 下主机名不匹配无从察觉，但内容由 digest 兜底。
+        /// 两种 TLS 模式：标准握手优先，失败再退降级通道（防按域名嗅探的阻断）。
+        /// 不对称就会出现「发现得了却下不下来」。降级通道下主机名不参与校验，
+        /// 因此它只作为传输手段：能否使用由 <see cref="GitHubDownloadPolicy"/> 在调用方一侧判定，
+        /// 内容仍由 <see cref="Verify"/> 按摘要核对。
         /// </para>
         /// </summary>
         private static void Transfer(GitHubAsset asset, string destination)

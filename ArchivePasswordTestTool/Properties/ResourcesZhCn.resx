@@ -397,6 +397,15 @@
   <data name="UpgradeReadyForNextLaunch" xml:space="preserve">
     <value>新版本已下载完成，本次测试结束时自动更新。</value>
   </data>
+  <data name="WorkerBatchAbandoned" xml:space="preserve">
+    <value>有 {0} 个密码未能完成测试，请重新运行一次。</value>
+  </data>
+  <data name="UpgradeUnverifiedChannel" xml:space="preserve">
+    <value>新版本 {0} 是通过一条无法完整校验的连接发现的，已跳过自动更新。请前往发布页手动下载。</value>
+  </data>
+  <data name="HashcatReleaseUnverified" xml:space="preserve">
+    <value>无法完整校验 hashcat 的发行信息，已跳过自动安装。请从 https://github.com/{0}/releases 手动下载并解压到 {1}（目录名用版本号），或换一个能正常校验证书的网络后重试。</value>
+  </data>
   <data name="UpgradeApplied" xml:space="preserve">
     <value>已更新到 {0}。</value>
   </data>

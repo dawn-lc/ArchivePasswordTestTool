@@ -282,6 +282,12 @@ namespace ArchivePasswordTestTool
             /// <summary>该 Release 是否带可下载的 exe 资产</summary>
             public bool HasAsset { get; init; } = true;
 
+            /// <summary>
+            /// 只能提示、不能自动替换（来源未经验证或资产缺少摘要）。
+            /// 此时 <see cref="HtmlUrl"/> 不使用响应里的地址，而是本程序的固定发布页。
+            /// </summary>
+            public bool ManualOnly { get; init; }
+
             /// <summary>已下载并校验通过，<c>.new</c> 已落盘待下次启动应用</summary>
             public bool Ready { get; init; }
 
@@ -494,6 +500,12 @@ namespace ArchivePasswordTestTool
                     return new UpdateOutcome { Tag = tag, HtmlUrl = info.HtmlUrl, HasAsset = false };
                 }
 
+                // 不满足「元数据经完整校验 + 资产带 sha256」就只提示，不给自动替换
+                if (!GitHubDownloadPolicy.AllowsAutomaticUse(release, asset))
+                {
+                    return new UpdateOutcome { Tag = tag, HtmlUrl = ReleasesPageUrl, ManualOnly = true };
+                }
+
                 downloadingTag = tag;
                 backgroundPhase = UpdatePhase.Downloading;
 
@@ -563,6 +575,20 @@ namespace ArchivePasswordTestTool
                 Ui.WriteWarning(string.Format(Resources.UpgradeAvailable, outcome.Tag));
             }
 
+            if (outcome.ManualOnly)
+            {
+                // 说明为什么没自动装，并把用户送到本程序的固定发布页
+                Ui.WriteWarning(string.Format(Resources.UpgradeUnverifiedChannel, outcome.Tag));
+
+                if (InteractivePrompts.ConfirmSingleKey(Resources.UpgradeOpenReleasesPrompt, defaultYes: true))
+                {
+                    OpenReleasesPage(ReleasesPageUrl);
+                }
+
+                RecordNotified(outcome.Tag);
+                return;
+            }
+
             if (!outcome.HasAsset)
             {
                 // 无 exe 资产：退回发布页引导。用户已被告知且已引导，不再重复烦他
@@ -605,9 +631,8 @@ namespace ArchivePasswordTestTool
             string.Equals(Program.VersionType, Program.DevelopmentVersionType, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// 查本仓库的最新 Release（空 SNI 优先，失败回退标准握手）。
-        /// 具体实现已下沉到 <see cref="GitHubReleaseApi"/>——查 Release 与
-        /// 「怎么用这个结果」是两件事，后者才是本类关心的。
+        /// 查本仓库的最新 Release。具体实现已下沉到 <see cref="GitHubReleaseApi"/>——
+        /// 查 Release 与「怎么用这个结果」是两件事，后者才是本类关心的。
         /// </summary>
         private static GitHubReleaseResult FetchLatestRelease() => GitHubReleaseApi.FetchLatest(RepoSlug);
 

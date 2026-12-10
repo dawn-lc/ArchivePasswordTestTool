@@ -230,6 +230,17 @@ namespace ArchivePasswordTestTool.Hashcat
                 };
             }
 
+            // 自动下载并执行外部程序有一条硬性前提，判定集中在 GitHubDownloadPolicy
+            if (!GitHubDownloadPolicy.AllowsAutomaticUse(release, asset))
+            {
+                return new HashcatInstallResult
+                {
+                    Status = HashcatInstallStatus.ReleaseUnavailable,
+                    Error = string.Format(Resources.HashcatReleaseUnverified, ReleaseRepository, CacheRoot),
+                    VersionTag = version,
+                };
+            }
+
             _ = Directory.CreateDirectory(CacheRoot);
 
             string archivePath = Path.Combine(CacheRoot, asset.Name + ".downloading");

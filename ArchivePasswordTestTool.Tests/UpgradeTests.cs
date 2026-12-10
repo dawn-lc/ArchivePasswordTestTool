@@ -386,4 +386,72 @@ public class UpgradeTests
         Assert.True(routeIndex >= 0, "Program.cs 中未找到启动路由");
         Assert.True(markerIndex < routeIndex, "重启标记必须在启动路由之前处理");
     }
+
+    /// <summary>
+    /// 接线守护：自动下载必须排在「是否允许自动使用」的判定之后，
+    /// 否则判定被绕过，未认证的来源照样会替换自身。
+    /// </summary>
+    [Fact]
+    public void DownloadIsGuardedByAutomaticUsePolicy()
+    {
+        string upgradePath = Path.Combine(
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Update", "Upgrade.cs");
+        string source = File.ReadAllText(upgradePath);
+
+        int method = source.IndexOf("private static UpdateOutcome? CheckAndDownload(", StringComparison.Ordinal);
+        Assert.True(method >= 0, "Upgrade.cs 中未找到 CheckAndDownload");
+
+        int methodEnd = source.IndexOf("\n        private static void AnnounceDownloading(", method, StringComparison.Ordinal);
+        Assert.True(methodEnd > method, "未找到 CheckAndDownload 的结束边界");
+
+        string body = source[method..methodEnd];
+        int gate = body.IndexOf("GitHubDownloadPolicy.AllowsAutomaticUse", StringComparison.Ordinal);
+        int download = body.IndexOf("AssetDownloader.Download(asset, downloading)", StringComparison.Ordinal);
+
+        Assert.True(gate >= 0, "CheckAndDownload 未经过自动使用判定");
+        Assert.True(download > gate, "自动下载必须排在自动使用判定之后");
+        Assert.Contains("ManualOnly = true", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 接线守护：hashcat 的自动安装同样必须经过同一个判定——
+    /// 它会下载并执行外部程序，是这条链上后果最重的调用点。
+    /// </summary>
+    [Fact]
+    public void HashcatInstallIsGuardedByAutomaticUsePolicy()
+    {
+        string installerPath = Path.Combine(
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Hashcat", "Install", "HashcatInstaller.cs");
+        string source = File.ReadAllText(installerPath);
+
+        int gate = source.IndexOf("GitHubDownloadPolicy.AllowsAutomaticUse", StringComparison.Ordinal);
+        int download = source.IndexOf("AssetDownloader.Download(asset, archivePath)", StringComparison.Ordinal);
+        int extract = source.IndexOf("ArchiveExtractor.ExtractAll(", StringComparison.Ordinal);
+
+        Assert.True(gate >= 0, "HashcatInstaller 未经过自动使用判定");
+        Assert.True(download > gate, "hashcat 下载必须排在判定之后");
+        Assert.True(extract > download, "hashcat 解压必须排在下载之后");
+    }
+
+    /// <summary>更新检查先走标准握手：只有它能同时校验证书链与主机名</summary>
+    [Fact]
+    public void ReleaseLookupTriesStandardTlsFirst()
+    {
+        string releasePath = Path.Combine(
+            TestPaths.RepoRoot, "ArchivePasswordTestTool", "Services", "Update", "GitHubRelease.cs");
+        string source = File.ReadAllText(releasePath);
+
+        int method = source.IndexOf("public static GitHubReleaseResult FetchLatest(string repository)", StringComparison.Ordinal);
+        Assert.True(method >= 0, "未找到 FetchLatest");
+
+        int methodEnd = source.IndexOf("\n        private static GitHubReleaseResult Fetch(", method, StringComparison.Ordinal);
+        Assert.True(methodEnd > method, "未找到 FetchLatest 的结束边界");
+
+        string body = source[method..methodEnd];
+        int standard = body.IndexOf("Fetch(url, useEmptySni: false)", StringComparison.Ordinal);
+        int degraded = body.IndexOf("Fetch(url, useEmptySni: true)", StringComparison.Ordinal);
+
+        Assert.True(standard >= 0, "未找到标准握手的检查请求");
+        Assert.True(degraded > standard, "标准握手必须排在降级通道之前");
+    }
 }

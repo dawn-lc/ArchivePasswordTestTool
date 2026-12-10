@@ -1179,6 +1179,17 @@ namespace ArchivePasswordTestTool.Properties
         }
 
         /// <summary>
+        ///   查找类似 The hashcat release information could not be fully verified 的本地化字符串。
+        /// </summary>
+        public static string HashcatReleaseUnverified
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("HashcatReleaseUnverified", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   查找类似 The hashcat release does not contain the asset 的本地化字符串。
         /// </summary>
         public static string HashcatAssetMissing
@@ -1307,6 +1318,28 @@ namespace ArchivePasswordTestTool.Properties
             get
             {
                 return EmbeddedResourceManager.GetString("UpgradeReadyForNextLaunch", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 Update {0} was found over a connection that could not be fully verified 的本地化字符串。
+        /// </summary>
+        public static string UpgradeUnverifiedChannel
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("UpgradeUnverifiedChannel", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   查找类似 {0} password(s) could not be tested 的本地化字符串。
+        /// </summary>
+        public static string WorkerBatchAbandoned
+        {
+            get
+            {
+                return EmbeddedResourceManager.GetString("WorkerBatchAbandoned", resourceCulture);
             }
         }
 

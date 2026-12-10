@@ -119,20 +119,42 @@ namespace ArchivePasswordTestTool
         /// <summary>失败诊断（含服务端返回的原因，便于用户自查）</summary>
         public string? Detail { get; init; }
 
+        /// <summary>
+        /// 这份元数据是否来自<b>完整校验</b>的通道（证书链 + 主机名）。
+        /// <para>
+        /// 调用方据此决定「能不能拿它去自动替换自身 / 自动安装可执行文件」：
+        /// 降级通道仍可用于提示，但不足以作为自动执行的依据（见 <see cref="GitHubDownloadPolicy"/>）。
+        /// </para>
+        /// </summary>
+        public bool Authenticated { get; init; }
+
         public bool Success => Info is not null;
 
-        public static GitHubReleaseResult Ok(GitHubReleaseInfo info) =>
-            new() { Failure = GitHubReleaseFailure.None, Info = info };
+        public static GitHubReleaseResult Ok(GitHubReleaseInfo info, bool authenticated) =>
+            new() { Failure = GitHubReleaseFailure.None, Info = info, Authenticated = authenticated };
 
         public static GitHubReleaseResult Fail(GitHubReleaseFailure failure, string detail) =>
             new() { Failure = failure, Detail = detail };
 
         /// <summary>
-        /// 合并两次尝试的结果：成功者优先；都失败时保留信息量最大的那个
-        /// （限流 &gt; 不存在 &gt; 网络），因为限流有明确的解法，网络错误只是「再试一次」。
+        /// 合并两次尝试的结果：成功优先于失败；两个都成功时优先来源可认证的那份；
+        /// 都失败时保留信息量最大的那个（限流 &gt; 凭证无效 &gt; 不存在 &gt; 网络），
+        /// 因为限流有明确的解法，网络错误只是「再试一次」。
         /// </summary>
-        internal static GitHubReleaseResult Prefer(GitHubReleaseResult left, GitHubReleaseResult right) =>
-            Rank(right.Failure) > Rank(left.Failure) ? right : left;
+        internal static GitHubReleaseResult Prefer(GitHubReleaseResult left, GitHubReleaseResult right)
+        {
+            if (left.Success != right.Success)
+            {
+                return left.Success ? left : right;
+            }
+
+            if (left.Success)
+            {
+                return left.Authenticated || !right.Authenticated ? left : right;
+            }
+
+            return Rank(right.Failure) > Rank(left.Failure) ? right : left;
+        }
 
         private static int Rank(GitHubReleaseFailure failure) => failure switch
         {
@@ -145,12 +167,42 @@ namespace ArchivePasswordTestTool
     }
 
     /// <summary>
+    /// 降级通道的可用范围。
+    /// <para>
+    /// 降级通道豁免了主机名校验（<see cref="HttpTransport.CreateClient"/>），
+    /// 因此它给出的 <c>tag</c>、资产地址与 <c>digest</c> 只能当作「可能的线索」，
+    /// 不能作为自动执行的依据——用同一份响应中的 <c>digest</c> 去校验同一份响应指向的文件，
+    /// 两端同源，校验不提供任何额外保证。
+    /// </para>
+    /// <para>
+    /// 所以：<b>只允许在元数据经完整校验、且资产带 sha256 摘要时自动使用</b>；
+    /// 其余情况一律退化为「提示 + 引导用户手动确认」。
+    /// </para>
+    /// </summary>
+    internal static class GitHubDownloadPolicy
+    {
+        /// <summary>资产是否带可验证的 sha256 摘要</summary>
+        public static bool HasSha256Digest(GitHubAsset? asset) =>
+            asset?.Digest is { Length: > 0 } digest
+            && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+            && digest.Length > "sha256:".Length;
+
+        /// <summary>是否允许根据本次查询结果自动下载并使用（替换自身 / 安装可执行文件）</summary>
+        public static bool AllowsAutomaticUse(GitHubReleaseResult release, GitHubAsset? asset) =>
+            release.Authenticated && HasSha256Digest(asset);
+    }
+
+    /// <summary>
     /// 查 GitHub Release。与「查来干什么」无关：更新检查查自己的最新版，
     /// hashcat 获取查上游的最新版，两边走同一套 TLS 兜底与同一个 token。
     /// <para>
-    /// 空 SNI 优先、标准握手回退：部分网络环境的中间设备按 TLS SNI 域名嗅探并阻断
-    /// <c>github.com</c>，清空 SNI 后可回退到按 IP 路由。两者必须都试，
-    /// 否则会出现「更新检查能过、另一条路却过不去」的不对称。
+    /// <b>顺序：标准握手优先。</b>它同时校验证书链与主机名，是唯一能确认「响应确实来自 GitHub」的通道；
+    /// 失败后才退回降级通道作尝试。降级结果带 <see cref="GitHubReleaseResult.Authenticated"/>=false，
+    /// 使用方按 <see cref="GitHubDownloadPolicy"/> 限制它的用途。
+    /// </para>
+    /// <para>
+    /// 降级通道存在的原因：部分网络的中间设备按 TLS SNI 域名嗅探并阻断 <c>github.com</c>，
+    /// 清空 SNI 后可回退到按 IP 路由。两者都要试，否则会出现「更新检查能过、另一条路却过不去」的不对称。
     /// </para>
     /// </summary>
     internal static class GitHubReleaseApi
@@ -169,7 +221,7 @@ namespace ArchivePasswordTestTool
 
             try
             {
-                GitHubReleaseResult outcome = Fetch(url, useEmptySni: true);
+                GitHubReleaseResult outcome = Fetch(url, useEmptySni: false);
                 if (outcome.Success)
                 {
                     return outcome;
@@ -179,13 +231,13 @@ namespace ArchivePasswordTestTool
             }
             catch (Exception ex)
             {
-                // 空 SNI 抛异常（DNS/连接/证书链问题）→ 记下来，回退标准握手
+                // 标准握手失败（DNS/连接/证书链问题）→ 记下来，退回降级通道
                 firstOutcome = GitHubReleaseResult.Fail(GitHubReleaseFailure.Network, ex.Message);
             }
 
             try
             {
-                return GitHubReleaseResult.Prefer(firstOutcome!, Fetch(url, useEmptySni: false));
+                return GitHubReleaseResult.Prefer(firstOutcome!, Fetch(url, useEmptySni: true));
             }
             catch (Exception ex)
             {
@@ -238,7 +290,7 @@ namespace ArchivePasswordTestTool
             }
 
             return JsonSerializer.Deserialize(body, GitHubJsonContext.Default.GitHubReleaseInfo) is { } info
-                ? GitHubReleaseResult.Ok(info)
+                ? GitHubReleaseResult.Ok(info, authenticated: !useEmptySni)
                 : GitHubReleaseResult.Fail(GitHubReleaseFailure.Network, "empty release payload");
         }
 

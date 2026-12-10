@@ -397,6 +397,15 @@
   <data name="UpgradeReadyForNextLaunch" xml:space="preserve">
     <value>Новая версия загружена и будет применена по завершении этого запуска.</value>
   </data>
+  <data name="WorkerBatchAbandoned" xml:space="preserve">
+    <value>Не удалось проверить {0} паролей; запустите проверку снова.</value>
+  </data>
+  <data name="UpgradeUnverifiedChannel" xml:space="preserve">
+    <value>Обновление {0} обнаружено через соединение, которое нельзя полностью проверить, поэтому автообновление пропущено. Скачайте файл вручную со страницы релизов.</value>
+  </data>
+  <data name="HashcatReleaseUnverified" xml:space="preserve">
+    <value>Не удалось полностью проверить сведения о выпуске hashcat, поэтому автоматическая установка пропущена. Скачайте его вручную со страницы https://github.com/{0}/releases и распакуйте в {1} (имя папки — номер версии) либо повторите попытку в сети, где проверка сертификатов проходит.</value>
+  </data>
   <data name="UpgradeApplied" xml:space="preserve">
     <value>Обновлено до {0}.</value>
   </data>

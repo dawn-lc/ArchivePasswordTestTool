@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ArchivePasswordTestTool.Properties;
 
 namespace ArchivePasswordTestTool
 {
@@ -75,10 +77,28 @@ namespace ArchivePasswordTestTool
         }
 
         /// <summary>
+        /// 单批结果未知时最多补测几轮。每轮重新拉起工作进程去消费重投队列，
+        /// 偶发异常（进程被外部终止、瞬时资源不足）都能在这一层自动恢复，用户无感。
+        /// </summary>
+        private const int MaxRecoveryRounds = 3;
+
+        /// <summary>
+        /// 是否仍有「重投却没人再消费」的密码。为真说明这些密码一次都没被测过，
+        /// 需要再拉起一轮补测；只有补测也耗尽时才算真正的失败。
+        /// 取消中（已找到密码）不算——那时剩余密码已经无关紧要。
+        /// </summary>
+        internal static bool HasUnconsumedRetries(bool cancellationRequested, int remainingRetries) =>
+            !cancellationRequested && remainingRetries > 0;
+
+        /// <summary>
         /// 运行多进程测试：启动 workerCount 个工作进程并等待全部结束。
         /// 密码由主进程从 dictionary 逐批取出去重分发；结果经回调回传
         /// （onTested 按批 ACK 累计进度；onFound 收到正确密码即取消其余进程）。
-        /// 任一工作进程报告错误时抛出异常。
+        /// <para>
+        /// 若收尾时重投队列仍有残留（说明有人没能交代自己那批的结果），
+        /// 会再拉起一轮工作进程把剩余密码补测完——正常情况用户感知不到。
+        /// 只有补测轮次耗尽仍有残留、或工作进程报告了明确错误时才抛异常。
+        /// </para>
         /// </summary>
         public static void RunWorkers(
             string exePath,
@@ -94,19 +114,39 @@ namespace ArchivePasswordTestTool
             using var cancellation = new CancellationTokenSource();
 
             int batchSize = ResolveBatchSize(dictionary.Count, workerCount);
-            var tasks = Enumerable.Range(0, workerCount)
-                .Select(_ => Task.Run(() => WorkerLoop(exePath, dllPath, archivePath, dictionary, batchSize, retry, errors, cancellation, onTested, onFound)))
-                .ToArray();
 
-            try
+            for (int round = 0; ; round++)
             {
-                Task.WaitAll(tasks);
-            }
-            catch (AggregateException ex)
-            {
-                foreach (var inner in ex.InnerExceptions)
+                var tasks = Enumerable.Range(0, workerCount)
+                    .Select(_ => Task.Run(() => WorkerLoop(exePath, dllPath, archivePath, dictionary, batchSize, retry, errors, cancellation, onTested, onFound)))
+                    .ToArray();
+
+                try
                 {
-                    errors.Enqueue(inner.Message);
+                    Task.WaitAll(tasks);
+                }
+                catch (AggregateException ex)
+                {
+                    foreach (var inner in ex.InnerExceptions)
+                    {
+                        errors.Enqueue(inner.Message);
+                    }
+                }
+
+                // 已有结论（找到密码或已报错）：剩下的密码无关紧要
+                if (!HasUnconsumedRetries(cancellation.IsCancellationRequested, retry.Count))
+                {
+                    break;
+                }
+
+                // 还有密码没测过：再跑一轮把它们测完，而不是把它当成结论
+                if (round >= MaxRecoveryRounds)
+                {
+                    errors.Enqueue(string.Format(
+                        CultureInfo.CurrentCulture,
+                        Resources.WorkerBatchAbandoned,
+                        retry.Count));
+                    break;
                 }
             }
 
@@ -349,19 +389,12 @@ namespace ArchivePasswordTestTool
                     var replyLine = stdout.ReadLine();
                     if (replyLine is null)
                     {
-                        // 工作进程中途异常退出：该批结果未知，整批重投（宁可重测，不可漏测）
+                        // 工作进程中途退出：该批结果未知，整批重投（宁可重测，不可漏测）。
+                        // 外层收尾时会发现重投队列非空并重新拉起工作进程补测，
+                        // 因此这里不需要打断其它正常工作的进程。
                         foreach (var password in batch)
                         {
                             retry.Enqueue(password);
-                        }
-
-                        // 退出但无回复 = 崩溃。把 stderr 尾部当作错误上报，
-                        // 否则用户只能看到"工作进程已退出"而无从定位
-                        string diagnostics = stderrTail.Describe();
-                        if (diagnostics.Length > 0)
-                        {
-                            errors.Enqueue(diagnostics);
-                            cancellation.Cancel();
                         }
 
                         break;
@@ -379,6 +412,7 @@ namespace ArchivePasswordTestTool
 
                     if (reply is null)
                     {
+                        // 回复读不懂与「没回复」是同一类：这批结果不可信，重投等下轮补测
                         foreach (var password in batch)
                         {
                             retry.Enqueue(password);

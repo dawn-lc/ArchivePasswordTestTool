@@ -94,11 +94,10 @@ RAR5/Zip 的 KDF 不在全局锁内，仍走进程内线程模式，可正常线
 - 传输：`Process.Start` 重定向的 stdin/stdout 匿名管道
 - 序列化：行式 JSON，源生成（`WorkerJsonContext`，IL 裁剪后可用）
 - 协议：严格停等（写一批 → 阻塞等回复 → 再写下一批），控制帧 `READY` / `STOP` / `QUIT`
-- 容错：工作进程中途退出时整批重投（宁可重测，不可漏测）
+- 容错：工作进程中途退出时整批重投（宁可重测，不可漏测）。重投后主进程会重新拉起工作进程把残留批次测完，最多补测 3 轮，只有轮次耗尽仍有残留才报错终止——用户看到的是「请重新运行一次」，而不是一个「已测完」的假结论。
 - **stderr 必须持续消费**：重定向后若无人读取，工作进程写满管道缓冲（未处理异常、OOM、
   failfast 都会写）就会阻塞在 Write，而主进程在 `stdout.ReadLine` 等回复——双方互等即死锁。
-  `WorkerStderrTail` 异步读取并保留尾部 20 行：工作进程无回复退出时，这就是唯一的崩溃线索
-  （否则用户只能看到"工作进程已退出"）。
+  `WorkerStderrTail` 异步读取并保留尾部 20 行：启动失败（`READY` 之前出错）时这是唯一的崩溃线索。
 
 **传输层不需要更复杂的方案**（实测依据）：5000 密码 / 20 进程达 1318 个/秒，单进程 121 个/秒
 → 10.9× 线性扩展；单批 64 个密码约 1.2s 计算，一次管道往返 <1ms，开销占比 <0.1%。
@@ -1060,6 +1059,9 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 - **任何一步失败都回滚**到旧二进制，绝不把用户留在「两个文件都不完整」的状态
 - **后台线程不得写控制台**：进度条正在主线程渲染，后台输出会把画面打乱；
   下载过程因此全程静默，提示统一留到结束前由主线程输出
+- **自动替换有硬性前提**：元数据必须来自完整校验的通道，且资产带 `sha256:` 摘要。
+  两条缺一就退化为「提示 + 引导发布页」，引导用的地址是本程序的固定发布页常量，
+  不使用响应里的 `html_url`（见 `GitHubDownloadPolicy`，hashcat 安装走同一个判定）
 - 无 exe 资产或下载失败时退回发布页引导，不阻塞退出
 
 `Console.IsInputRedirected` 为 true（管道/无人值守）时既不提示也不下载：12MB 无人消费纯属浪费。
@@ -1073,7 +1075,9 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 | 1    | `assets[].url`（**API 形式**）  | `api.github.com/.../releases/assets/{id}` + `Accept: application/octet-stream`，302 到下载 CDN |
 | 2    | `assets[].browser_download_url` | `github.com/.../releases/download/...`                                                         |
 
-每个地址都先试**空 SNI**、失败再试**标准 TLS**（与 `FetchLatestRelease` 对称）。
+每个地址都先试**标准 TLS**、失败再试**空 SNI**（与 `FetchLatestRelease` 对称）。
+下载能否启用空 SNI 由 `GitHubDownloadPolicy` 决定：只有元数据来自完整校验的通道时，
+摘要才可信、下载的内容才有独立依据可核。
 
 **为什么 API 形式必须排第一**（实测教训）：部分网络环境只阻断 `github.com` 的 TLS 握手，
 `api.github.com` 却通畅。此时更新检查正常（能查到新版本），但 `browser_download_url` 指向
@@ -1093,8 +1097,12 @@ dotnet test ArchivePasswordTestTool.Tests -c Release --filter "FullyQualifiedNam
 
 | 工厂                   | TLS 行为                                         | 用途                                                                 |
 | ---------------------- | ------------------------------------------------ | -------------------------------------------------------------------- |
-| `CreateClient`         | 空 SNI，仅豁免证书域名不匹配（链与有效期仍校验） | 更新检查与下载的首选——部分网络环境按 SNI 域名嗅探并阻断 `github.com` |
-| `CreateStandardClient` | 标准 SNI + 完整校验                              | 在线服务、更新检查与下载的回退路径                                   |
+| `CreateStandardClient` | 标准 SNI + 完整校验                              | **默认首选**：在线服务、更新检查与下载的第一个尝试                   |
+| `CreateClient`         | 空 SNI，仅豁免证书域名不匹配（链与有效期仍校验） | 降级通道：部分网络环境按 SNI 域名嗅探并阻断 `github.com` 时使用      |
+
+查询与下载都是「先标准、后降级」。降级通道的结果带 `Authenticated = false`，
+按 `GitHubDownloadPolicy` 只能用于提示，不能作为自动替换 / 自动安装的依据：
+用同一份响应里的 `digest` 去校验同一份响应指的文件，两端同源，不提供额外保证。
 
 两者都接受可选的 `connectTimeout`：大文件下载需要「短建连（30s）+ 长传输（10min）」，
 避免静默丢包的候选地址把退出卡住。
@@ -1177,6 +1185,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `SourceEncodingTests`                                        | 全仓源码文件为 UTF-8 无 BOM                                                                          |
 | `ConsoleInitializationTests`                                 | 控制台初始化早于其它启动动作；备用缓冲区进入后重新修正字体；退出还原字体与代码页；字体写入有读回校验 |
 | `MultiProcessBatchSizeTests`                                 | 每个工作进程至少分到一批活                                                                           |
+| `MultiProcessFailureTests`                                   | 残留批次判定（取消中不算）、补测循环在报错之前、单批结果未知只重投不打断其它进程                     |
 | `DictionaryEncodingTests`                                    | 字典编码探测（非 UTF-8/UTF-8/BOM/截断尾字符）与真实密码可读性                                             |
 | `ResultsWriterTests`                                         | 结果文件密码行三态；保存询问按"已探测"而非"已加密"守卫                                               |
 | `EmbeddedSevenZipTests`                                      | 内嵌 `7z.dll` / 许可证存在性、提取落地尺寸、缓存复用、并发提取不互相踩踏                             |

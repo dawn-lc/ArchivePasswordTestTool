@@ -397,6 +397,15 @@ Vous pouvez aussi le télécharger manuellement depuis la page des versions.</va
   <data name="UpgradeReadyForNextLaunch" xml:space="preserve">
     <value>La nouvelle version a été téléchargée et sera appliquée à la fin de cette exécution.</value>
   </data>
+  <data name="WorkerBatchAbandoned" xml:space="preserve">
+    <value>{0} mot(s) de passe n'ont pas pu être testés ; relancez l'exécution.</value>
+  </data>
+  <data name="UpgradeUnverifiedChannel" xml:space="preserve">
+    <value>La mise à jour {0} a été détectée via une connexion impossible à vérifier entièrement ; la mise à jour automatique a été ignorée. Téléchargez-la manuellement depuis la page des versions.</value>
+  </data>
+  <data name="HashcatReleaseUnverified" xml:space="preserve">
+    <value>Les informations de version de hashcat n'ont pas pu être entièrement vérifiées ; l'installation automatique a été ignorée. Téléchargez-le manuellement depuis https://github.com/{0}/releases et décompressez-le dans {1} (nom de dossier = numéro de version), ou réessayez sur un réseau où la validation des certificats aboutit.</value>
+  </data>
   <data name="UpgradeApplied" xml:space="preserve">
     <value>Mise à jour vers {0}.</value>
   </data>

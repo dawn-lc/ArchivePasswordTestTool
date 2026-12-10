@@ -397,6 +397,12 @@ You can also download it manually from the releases page.</value>
   <data name="UpgradeReadyForNextLaunch" xml:space="preserve">
     <value>The new version has been downloaded and will be applied when this run ends.</value>
   </data>
+  <data name="UpgradeUnverifiedChannel" xml:space="preserve">
+    <value>Update {0} was found over a connection that could not be fully verified, so it was not installed automatically. Please download it manually from the releases page.</value>
+  </data>
+  <data name="WorkerBatchAbandoned" xml:space="preserve">
+    <value>{0} password(s) could not be tested; run the test again.</value>
+  </data>
   <data name="UpgradeApplied" xml:space="preserve">
     <value>Updated to {0}.</value>
   </data>
@@ -465,6 +471,9 @@ You can also download it manually from the releases page.</value>
   </data>
   <data name="HashcatModesUnsupported" xml:space="preserve">
     <value>The downloaded hashcat {0} does not support the hash modes this tool needs ({1}), so it cannot be used for cracking. This is a limitation of that hashcat version, not of this tool; try again after hashcat releases a build that supports them.</value>
+  </data>
+  <data name="HashcatReleaseUnverified" xml:space="preserve">
+    <value>The hashcat release information could not be fully verified, so it was not installed automatically. Download it manually from https://github.com/{0}/releases and unpack it into {1} (use the version number as the folder name), or try again on a network where certificate validation succeeds.</value>
   </data>
   <data name="HashcatProgressWithRate" xml:space="preserve">
     <value>{0} ({1})</value>
