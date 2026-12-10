@@ -30,7 +30,8 @@ public sealed class MultiProcessFailureTests
         int method = source.IndexOf("public static void RunWorkers(", StringComparison.Ordinal);
         Assert.True(method >= 0, "未找到 RunWorkers");
 
-        int methodEnd = source.IndexOf("工作进程入口", method, StringComparison.Ordinal);
+        // 边界取下一个方法声明，而不是某句注释：注释是可改的，改一次就假绿
+        int methodEnd = source.IndexOf("private static void WorkerLoop(", method, StringComparison.Ordinal);
         Assert.True(methodEnd > method, "未找到 RunWorkers 的结束边界");
 
         string body = source[method..methodEnd];

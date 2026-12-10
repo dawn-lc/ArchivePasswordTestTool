@@ -17,16 +17,11 @@ namespace ArchivePasswordTestTool.Tests;
 [Collection(TestDataCollection.Name)]
 public sealed class HashcatRunnerTests(TestDataFixture fx, ITestOutputHelper output)
 {
-    private static string? HashcatPath => Environment.GetEnvironmentVariable(HashcatCalibrationTests.HashcatEnvironmentVariable);
-
     /// <summary>命中：字典里有正确密码时，必须返回密码而不是「未找到」</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void RunReturnsCrackedPassword()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         var progress = new List<HashcatProgress>();
         HashcatRunResult result = Run(hashcat, fx.Archive("Secret.7z"), fx.Dict("DictOK.txt"), progress);
@@ -44,13 +39,10 @@ public sealed class HashcatRunnerTests(TestDataFixture fx, ITestOutputHelper out
     }
 
     /// <summary>穷尽：字典里没有正确密码时，必须明确是「跑完了没找到」，而不是错误</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void RunReturnsExhaustedForWrongDictionary()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         HashcatRunResult result = Run(hashcat, fx.Archive("Secret.7z"), fx.Dict("Dict7.txt"), progress: null);
 
@@ -66,13 +58,10 @@ public sealed class HashcatRunnerTests(TestDataFixture fx, ITestOutputHelper out
     /// 取消：运行中被取消必须报 <see cref="HashcatRunStatus.Aborted"/>，
     /// 不能伪装成「穷尽」。用大字典让取消发生在运行期间。
     /// </summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void RunReportsAbortedWhenCancelled()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string workDirectory = Path.Combine(Path.GetTempPath(), $"ApttCancel-{Guid.NewGuid():N}");
         Directory.CreateDirectory(workDirectory);

@@ -364,7 +364,12 @@ public class UpgradeTests
         int handlerBody = source.IndexOf("private void OnCancelKeyPress(", StringComparison.Ordinal);
         Assert.True(handlerBody > handler, "未找到 OnCancelKeyPress 实现");
 
-        string body = source[handlerBody..];
+        // 边界必须到方法结尾：切到文件末尾会把 Run 里那次正常收尾的 TryApplyAndRestart 也算进来，
+        // 于是「Ctrl+C 路径能装更新」在处理器被改坏时仍然绿灯。
+        int handlerEnd = source.IndexOf("private int RunCore()", handlerBody, StringComparison.Ordinal);
+        Assert.True(handlerEnd > handlerBody, "未找到 OnCancelKeyPress 的结束边界");
+
+        string body = source[handlerBody..handlerEnd];
         Assert.Contains("e.Cancel = true", body, StringComparison.Ordinal);
         Assert.Contains("PendingUpdate.TryApplyAndRestart(", body, StringComparison.Ordinal);
     }

@@ -136,7 +136,11 @@ public sealed class HashcatInstallTests : IDisposable
             BrowserDownloadUrl = "https://example.invalid/x",
         };
 
-        AssetDownloader.Verify(path, asset);
+        // 显式断言「不抛异常」，而不是靠「调用了但没抛」隐式通过：
+        // 后者在 Verify 被改成空方法时依然绿灯，正好掩盖「校验根本没做」。
+        Exception? error = Record.Exception(() => AssetDownloader.Verify(path, asset));
+
+        Assert.Null(error);
     }
 
     /// <summary>
@@ -242,14 +246,10 @@ public sealed class HashcatInstallTests : IDisposable
     /// 用真实的 hashcat 包验证解压路径：三千多个文件、多层目录、大量小文件。
     /// 这是唯一无法靠构造小样本覆盖的部分。
     /// </summary>
-    [Fact]
+    [RequiresFact(ExternalTool.HashcatArchive)]
     public void RealHashcatArchiveIsExtracted()
     {
-        if (Environment.GetEnvironmentVariable(ArchiveEnvironmentVariable) is not { } archive
-            || !File.Exists(archive))
-        {
-            return;
-        }
+        string archive = Environment.GetEnvironmentVariable(ArchiveEnvironmentVariable)!;
 
         string target = Path.Combine(_directory, "extracted");
         int files = ArchiveExtractor.ExtractAll(FindSevenZipDll(), archive, target);
@@ -269,16 +269,11 @@ public sealed class HashcatInstallTests : IDisposable
     /// <summary>
     /// 端到端：跟随最新版真下载、校验、解压、装好后确认模式齐全，再确认第二次命中缓存。
     /// 这是阶段 2 唯一无法用小样本替代的验证——「能不能真的装好」取决于网络、GitHub API 与真实包结构。
-    /// 受 <c>APTT_HASHCAT_INSTALL=1</c> 门控（会真下载约 23 MB）。
+    /// 会真下载约 23 MB，故默认跳过（见 <see cref="ExternalToolRequirements.HashcatInstallVariable"/>）。
     /// </summary>
-    [Fact]
+    [RequiresFact(ExternalTool.HashcatInstall)]
     public void FullInstallDownloadsLatestReleaseAndVerifiesModes()
     {
-        if (Environment.GetEnvironmentVariable("APTT_HASHCAT_INSTALL") != "1")
-        {
-            return;
-        }
-
         string cache = Path.Combine(_directory, "cache");
         string? previous = Environment.GetEnvironmentVariable("APTT_HASHCAT_CACHE");
         Environment.SetEnvironmentVariable("APTT_HASHCAT_CACHE", cache);

@@ -37,14 +37,9 @@ public sealed class FastFilterBenchmarkTests(ITestOutputHelper output)
 
     private static int SampleMegabytes => BenchmarkHarness.SampleMegabytes("APTT_BENCH_MB", fallback: 200);
 
-    [Fact]
+    [RequiresFact(ExternalTool.Benchmark)]
     public void Rar4StoreSpeedup()
     {
-        if (!_bench.RequireBenchmark())
-        {
-            return;
-        }
-
         int passwordCount = BenchmarkHarness.ReadCount("APTT_BENCH_RAR4_COUNT", fallback: 500);
         int sizeBytes = SampleMegabytes * 1024 * 1024;
         string dir = BenchmarkHarness.CreateBenchDirectory("rar4");
@@ -98,14 +93,9 @@ public sealed class FastFilterBenchmarkTests(ITestOutputHelper output)
     /// 7z Copy（不压缩）+ AES：完整解密必须把整个文件解完才能靠 CRC 判错，
     /// 且加线程/加进程都无效（瓶颈是内存带宽）。快速判错只派生密钥、解首块。
     /// </summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Benchmark)]
     public void SevenZipCopySpeedup()
     {
-        if (!_bench.RequireBenchmark())
-        {
-            return;
-        }
-
         int passwordCount = BenchmarkHarness.ReadCount("APTT_BENCH_7Z_COUNT", fallback: 500);
         int sizeBytes = SampleMegabytes * 1024 * 1024;
         string dir = BenchmarkHarness.CreateBenchDirectory("7z");
@@ -156,14 +146,9 @@ public sealed class FastFilterBenchmarkTests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
+    [RequiresFact(ExternalTool.Benchmark)]
     public void ZipCryptoStoreSpeedup()
     {
-        if (!_bench.RequireBenchmark())
-        {
-            return;
-        }
-
         int passwordCount = BenchmarkHarness.ReadCount("APTT_BENCH_ZIP_COUNT", fallback: 5000);
         int sizeBytes = SampleMegabytes * 1024 * 1024;
         string dir = BenchmarkHarness.CreateBenchDirectory("zip");

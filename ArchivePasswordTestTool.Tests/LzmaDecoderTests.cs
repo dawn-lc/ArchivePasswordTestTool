@@ -13,7 +13,13 @@ namespace ArchivePasswordTestTool.Tests;
 /// 所以不依赖任何外部工具就能在 CI 上跑——这是唯一能挡住「自己实现自洽但不符合规范」的实证手段。
 /// 开发期用过 18 组向量做过正/反位树组合的穷举，结论记在 <see cref="LzmaDecoder"/> 的注释里。
 /// </para>
+/// <para>
+/// 后两个用例读 <c>TestData</c> 里的多文件样本，因此归入 <see cref="TestDataCollection"/>：
+/// 夹具保证样本已生成，用例本身只断言它存在——不能再用「缺失就 return」的写法，
+/// 那会把最关键的「头能解成 well-formed 结构」断言变成永远不执行的绿灯。
+/// </para>
 /// </summary>
+[Collection(TestDataCollection.Name)]
 public sealed class LzmaDecoderTests(ITestOutputHelper output)
 {
     /// <summary>lc=3 / lp=0 / pb=2 / dict=4096（7z 压缩头部时用的属性：<c>5D 00 10 00 00</c>）</summary>
@@ -69,12 +75,7 @@ public sealed class LzmaDecoderTests(ITestOutputHelper output)
     public void MultiFileHeaderDecodesToWellFormedHeader(string fileName)
     {
         string path = Path.Combine(TestPaths.TestDataDir, fileName);
-        if (!File.Exists(path))
-        {
-            // 样本由 TestDataFixture 生成；这里不强制依赖执行顺序，缺失时跳过结构断言
-            output.WriteLine($"{fileName} 未生成，跳过");
-            return;
-        }
+        Assert.True(File.Exists(path), $"样本未生成：{path}");
 
         ProofMaterial? material = ProofMaterialReader.TryRead(path, SevenZipGuids.CLSID_CFormat7z, 0);
 

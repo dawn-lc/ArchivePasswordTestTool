@@ -20,18 +20,13 @@ namespace ArchivePasswordTestTool.Tests;
 [Collection(TestDataCollection.Name)]
 public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelper output)
 {
-    public const string HashcatEnvironmentVariable = "APTT_HASHCAT";
-
-    private static string? HashcatPath => Environment.GetEnvironmentVariable(HashcatEnvironmentVariable);
+    public const string HashcatEnvironmentVariable = ExternalToolRequirements.HashcatVariable;
 
     /// <summary>7z：导出 → hashcat 跑字典 → 必须命中</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void SevenZipHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = fx.Archive("Secret.7z");
         string dictionaryPath = fx.Dict("DictOK.txt");
@@ -46,13 +41,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>RAR5：用合成归档（真密码 + 真 PswCheck）验证 <c>$rar5$</c> 串</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void Rar5HashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibRar5{Guid.NewGuid():N}.rar");
 
@@ -84,13 +76,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>RAR4 仅数据加密 + 存储模式（<c>-m 23700</c>）</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void Rar4StoredHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibRar4Stored{Guid.NewGuid():N}.rar");
         byte[] salt = Enumerable.Range(0x31, 8).Select(v => (byte)v).ToArray();
@@ -119,13 +108,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>ZIP + ZipCrypto + store（<c>-m 17210</c>）</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void ZipStoredCryptoHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         RunCalibration(
             hashcat,
@@ -137,13 +123,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>ZIP + ZipCrypto + Deflate（<c>-m 17200</c>）</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void ZipDeflateCryptoHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibZipDeflate{Guid.NewGuid():N}.zip");
         byte[] plaintext = Enumerable.Range(0, 2048).Select(v => (byte)('a' + v % 6)).ToArray();
@@ -168,13 +151,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>ZIP + WinZip AES-256 / AE-2（<c>-m 13600</c>）</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void ZipAesHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibZipAes{Guid.NewGuid():N}.zip");
         byte[] salt = Enumerable.Range(0x51, 16).Select(v => (byte)v).ToArray();
@@ -199,13 +179,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>RAR4 头加密（<c>-hp</c>，<c>-m 12500</c>）</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void Rar4HeaderHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibRar4Header{Guid.NewGuid():N}.rar");
 
@@ -236,13 +213,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     /// ZIP + data descriptor（<c>-m 17210</c>）：本地头没有大小与 CRC，
     /// 导出器必须靠中央目录拿到真值。校验字节取 DOS 时间高字节，取错这里就过不了。
     /// </summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void ZipDataDescriptorCryptoHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibZipDescriptor{Guid.NewGuid():N}.zip");
         byte[] plaintext = Enumerable.Range(0, 2048).Select(v => (byte)(v * 11 + 5)).ToArray();
@@ -267,13 +241,10 @@ public sealed class HashcatCalibrationTests(TestDataFixture fx, ITestOutputHelpe
     }
 
     /// <summary>ZIP + ZIP64（<c>-m 17210</c>）：大小真值在 <c>0x0001</c> extra 里</summary>
-    [Fact]
+    [RequiresFact(ExternalTool.Hashcat)]
     public void Zip64CryptoHashIsCrackedByRealHashcat()
     {
-        if (HashcatPath is not { } hashcat || !File.Exists(hashcat))
-        {
-            return;
-        }
+        string hashcat = ExternalToolRequirements.HashcatExecutable;
 
         string archivePath = Path.Combine(Path.GetTempPath(), $"ApttCalibZip64{Guid.NewGuid():N}.zip");
         byte[] plaintext = Enumerable.Range(0, 2048).Select(v => (byte)(v * 13 + 7)).ToArray();

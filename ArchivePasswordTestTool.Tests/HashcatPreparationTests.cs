@@ -27,11 +27,14 @@ public sealed class HashcatPreparationTests(TestDataFixture fx)
 
         // 相对当前目录（dotnet test 的 cwd 在 bin/... 下，与 TestData 同一卷）
         string relativeDictionary = Path.GetRelativePath(Directory.GetCurrentDirectory(), dictionary);
-        if (Path.IsPathRooted(relativeDictionary))
-        {
-            // 仓库与临时目录跨卷时无法构造相对路径：此时该断言没有意义，直接跳过
-            return;
-        }
+
+        // 前置条件用断言表达，而不是「不满足就 return」：return 会让本用例变成绿灯，
+        // 而它验证的「相对路径必须转绝对」正是唯一的内容。
+        // 两者同在一个仓库目录树内，正常情况下不可能跨卷；真跨卷说明环境被改坏了，
+        // 那时应当失败并提示，而不是静默放过。
+        Assert.False(
+            Path.IsPathRooted(relativeDictionary),
+            $"无法构造相对路径（当前目录 {Directory.GetCurrentDirectory()} 与字典 {dictionary} 不同卷），用例前提不成立");
 
         string workDirectory = Path.Combine(Path.GetTempPath(), $"ApttPrep{Guid.NewGuid():N}");
 

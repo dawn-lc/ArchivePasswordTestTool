@@ -31,26 +31,12 @@ internal readonly record struct ProbeMeasurement(
 /// 各测量类只负责「造什么样本、期望什么格式名」。
 /// </para>
 /// <para>
-/// 全部测量用例都由环境变量门控（<c>APTT_BENCH=1</c>），CI 不承担几分钟的测量。
+/// 全部测量用例都由 <see cref="RequiresFactAttribute"/>（<see cref="ExternalTool.Benchmark"/>）门控，
+/// CI 不承担几分钟的测量；未开启时显示为 Skipped 而不是静默通过。
 /// </para>
 /// </summary>
 internal sealed class BenchmarkHarness(ITestOutputHelper output)
 {
-    /// <summary>环境变量门控：没有显式开启时立即返回，不让 CI 承担几分钟的测量</summary>
-    public static bool Enabled => Environment.GetEnvironmentVariable("APTT_BENCH") == "1";
-
-    /// <summary>未开启测量时打印提示并返回 false，调用方据此提前返回</summary>
-    public bool RequireBenchmark()
-    {
-        if (Enabled)
-        {
-            return true;
-        }
-
-        output.WriteLine("跳过性能测量：设置 APTT_BENCH=1 后重新运行");
-        return false;
-    }
-
     public static int SampleMegabytes(string variable, int fallback) =>
         int.TryParse(Environment.GetEnvironmentVariable(variable), out int mb) && mb > 0 ? mb : fallback;
 

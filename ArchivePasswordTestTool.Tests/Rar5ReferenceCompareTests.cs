@@ -15,7 +15,7 @@ namespace ArchivePasswordTestTool.Tests;
 /// </para>
 /// <para>
 /// 门控：只在装有 WinRAR 的机器上真正执行（<c>C:\Program Files\WinRAR\Rar.exe</c>、
-/// x86 目录或环境变量 <c>APTT_WINRAR</c>）。CI 上没有 WinRAR，这条会自动变成空跑并打印原因——
+/// x86 目录或环境变量 <c>APTT_WINRAR</c>）。CI 上没有 WinRAR，这条会显示为 <b>Skipped</b>——
 /// 它是<b>开发期</b>的对照手段，不是 CI 门禁；CI 门禁是不依赖专有软件的
 /// <see cref="Rar5ArchiveWriterTests"/>。
 /// </para>
@@ -29,22 +29,14 @@ public sealed class Rar5ReferenceCompareTests(ITestOutputHelper output)
     private const string EntryName = "Payload.bin";
     private const int PayloadLength = 20000;
 
-    /// <summary>环境变量：显式指定 Rar.exe 路径（装到非默认目录时用）</summary>
-    private const string WinRarPathVariable = "APTT_WINRAR";
-
     /// <summary>
     /// 同参数（RAR5 + 存储 + 密码）下，合成归档的语义字段必须与真实 WinRAR 归档一致；
     /// 两者的差异只允许是<b>刻意省略</b>的可选字段。
     /// </summary>
-    [Fact]
+    [RequiresFact(ExternalTool.WinRar)]
     public void SyntheticArchiveMatchesRealWinRarStructure()
     {
-        string? rarExe = FindWinRarExe();
-        if (rarExe is null)
-        {
-            output.WriteLine($"未找到 WinRAR（默认目录或 {WinRarPathVariable}），对照未执行；CI 上属正常，装有 WinRAR 时应通过。");
-            return;
-        }
+        string rarExe = ExternalToolRequirements.FindWinRar()!;
 
         string directory = Path.Combine(Path.GetTempPath(), $"ApttRar5Compare{Guid.NewGuid():N}");
         _ = Directory.CreateDirectory(directory);
@@ -193,25 +185,6 @@ public sealed class Rar5ReferenceCompareTests(ITestOutputHelper output)
         var plaintext = new byte[PayloadLength];
         new Random(20240102).NextBytes(plaintext);
         return plaintext;
-    }
-
-    /// <summary>
-    /// 探测 WinRAR：环境变量优先（装到非默认目录时用），否则查两个标准安装位置。
-    /// 找不到返回 null，调用方早退。
-    /// </summary>
-    private static string? FindWinRarExe()
-    {
-        string? fromEnvironment = Environment.GetEnvironmentVariable(WinRarPathVariable);
-        if (!string.IsNullOrWhiteSpace(fromEnvironment) && File.Exists(fromEnvironment))
-        {
-            return fromEnvironment;
-        }
-
-        return new[]
-        {
-            @"C:\Program Files\WinRAR\Rar.exe",
-            @"C:\Program Files (x86)\WinRAR\Rar.exe",
-        }.FirstOrDefault(File.Exists);
     }
 
     private int RunRar(string exe, string arguments, string workingDirectory)

@@ -1194,13 +1194,21 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `EmbeddedSevenZipTests`                                      | 内嵌 `7z.dll` / 许可证存在性、提取落地尺寸、缓存复用、并发提取不互相踩踏                             |
 | `EndToEndTests.EmbeddedSevenZipWorksWhenNoInstalledSevenZip` | 强制走内嵌 dll 时真的能解包破密（语言无关判据：exit 0 + ASCII 密码命中）                             |
 | `Rar5ArchiveWriterTests`                                     | 合成 RAR5 被真实 7-Zip 解开且内容逐字节一致、错误密码必被拒、头部 CRC 覆盖范围、样本可重复          |
-| `Rar5ReferenceCompareTests`                                  | 与本地 WinRAR 产出的同参数归档做结构对照（无 WinRAR 时空跑，属开发期手段）                          |
+| `Rar5ReferenceCompareTests`                                  | 与本地 WinRAR 产出的同参数归档做结构对照（无 WinRAR 时显示为 **Skipped**，属开发期手段）            |
 | `NonArchiveDataTests`                                        | 前置/尾随杂数据下的格式定位、归档精确起止、分离结果逐字节相同且 7-Zip 通过、分卷拒绝分离            |
 | `MemoryHardPowTests`                                         | 生产参数与文档一致（`2^22` 块 / 4 lane / 64 抽查 / 275217 字节）；篡改任一层都失效；每 lane 锚点都被校验 |
 | `ZipCryptoProbeTests`                                        | store 档命中/拒绝、200 个错误密码零误命中、非 ASCII 报 Unsupported、AES/未加密/无签名不启用；`DeflateEntryIsNotEligible` 钉住「deflate 档不启用」这条决策 |
 | `ZipCentralDirectoryTests`                                   | EOCD 与 ZIP64 定位、data descriptor 条目可定位、快筛可用、无中央目录时回退扫描 |
 | `LzmaStructuralGateTests`                                    | LZMA1 语法判据的实测强度（随机字节）；真实流在任意截断位置都必须不被判错 —— 供在线共享文档的位数主张复用 |
 | `FastFilterBenchmarkTests`                                   | 三类保留快筛的加速比复测（`APTT_BENCH=1` 门控）；测量口径统一在 `BenchmarkHarness` |
+
+### 外部依赖不满足时必须显示为 Skipped
+
+hashcat、WinRAR、性能测量这些用例在 CI 上都没有依赖，门控统一走 `[RequiresFact(ExternalTool.X)]`（`Infrastructure/RequiresFactAttribute.cs`），**禁止在方法体开头写 `if (...) return;`**。
+原因很直接：xUnit 会把提前 `return` 的方法记为 **Passed**。于是「全绿」的测试报告里会混进十几个从未执行过的用例，而它们恰恰是 hashcat 导出串、WinRAR 结构对照这类最需要人盯的部分——门控本身变成了假绿制造机。`HeavyFactAttribute` 早就写明了这条原则，`RequiresFact` 只是把它推广到其余门控。
+
+同理，读 `TestData/` 的用例一律归入 `TestDataCollection`，样本缺失时用 `Assert.True(File.Exists(...))` 明确失败，而不是「缺失就跳过断言」——后者会让唯一的实质性断言变成永不执行。
+
 ## hashcat 后端（已完整接入）
 
 `ArchivePasswordTestTool/Hashcat/` 负责把「归档 + 字典」准备成 hashcat 能直接吃的东西：`hash.txt`、规范化后的字典、模式编号、`--encoding-from`；并负责判定「什么时候值得用」、「获取 hashcat」、「调用并读回结果」。
