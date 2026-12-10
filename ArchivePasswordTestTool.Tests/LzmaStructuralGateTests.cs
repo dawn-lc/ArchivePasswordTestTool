@@ -20,11 +20,10 @@ namespace ArchivePasswordTestTool.Tests;
 /// 判据强度的含义是「随便一个错密码能通过的概率」，唯一可靠的得到方式就是拿随机数据去撞。
 /// </para>
 /// </summary>
-public sealed class LzmaStructuralGateTests(ITestOutputHelper output)
+[Collection(TestDataCollection.Name)]
+public sealed class LzmaStructuralGateTests(TestDataFixture fx, ITestOutputHelper output)
 {
-    private static string SevenZipExe => Fixture.Value.SevenZipExe;
-
-    private static readonly Lazy<TestDataFixture> Fixture = new(() => new TestDataFixture());
+    private string SevenZipExe => fx.SevenZipExe;
     /// <summary>7z 默认的 LZMA1 属性：<c>0x5D</c> = lc3 lp0 pb2，后 4 字节是字典大小</summary>
     private static readonly byte[] DefaultLzma1Properties = [0x5D, 0x00, 0x00, 0x80, 0x00];
 
@@ -212,7 +211,7 @@ public sealed class LzmaStructuralGateTests(ITestOutputHelper output)
     /// 用 <c>7z.exe</c> 生成一个 LZMA1 裸流：<c>7z a -t7z -m0=LZMA -mx=5</c> 的打包流就是 LZMA1。
     /// 这里改用更直接的办法——直接用 7z 创建一个无加密归档并读出它的打包流。
     /// </summary>
-    private static byte[] CompressLzma1(byte[] plaintext)
+    private byte[] CompressLzma1(byte[] plaintext)
     {
         string directory = Path.Combine(Path.GetTempPath(), $"ApttLzma1{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
