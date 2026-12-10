@@ -1569,7 +1569,7 @@ node20 运行时已进入退役流程，落到旧主版本上会先收到弃用�
 ```text
 dotnet run build/ci/CiTasks.cs -- test
 dotnet run build/ci/CiTasks.cs -- tool-versions dist/tool-versions.txt
-dotnet run build/ci/CiTasks.cs -- smoke 2.10.1
+dotnet run build/ci/CiTasks.cs -- smoke <x.y.z>
 dotnet run build/ci/CiTasks.cs -- resolve-tag
 dotnet run build/ci/CiTasks.cs -- publish-release
 ```
@@ -1593,7 +1593,7 @@ dotnet run build/ci/CiTasks.cs -- publish-release
 本地也能跑全部子命令（`smoke` 需要先 publish 出两种形态，`publish-release` 需要 `GH_TOKEN`）：
 
 ```text
-dotnet run build/ci/CiTasks.cs -- smoke 2.10.1
+dotnet run build/ci/CiTasks.cs -- smoke <x.y.z>
 ```
 
 发布新版本只需打 tag（版本号由 tag 注入，不需要改源码）：

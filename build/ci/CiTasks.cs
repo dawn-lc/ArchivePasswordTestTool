@@ -12,7 +12,7 @@
 // 一个文件级应用就是「一个 .cs 文件 + 一个 Main」，所以这里用子命令分派：
 //   dotnet run build/ci/CiTasks.cs -- test
 //   dotnet run build/ci/CiTasks.cs -- tool-versions dist/tool-versions.txt
-//   dotnet run build/ci/CiTasks.cs -- smoke 2.10.1
+//   dotnet run build/ci/CiTasks.cs -- smoke <x.y.z>
 //   dotnet run build/ci/CiTasks.cs -- resolve-tag
 //   dotnet run build/ci/CiTasks.cs -- publish-release
 //
