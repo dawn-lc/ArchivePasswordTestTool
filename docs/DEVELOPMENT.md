@@ -1188,6 +1188,7 @@ Remove-Item Env:\APTT_HEAVY_TESTS
 | `MultiProcessBatchSizeTests`                                 | 每个工作进程至少分到一批活                                                                           |
 | `MultiProcessFailureTests`                                   | 残留批次判定（取消中不算）、补测循环在报错之前、单批结果未知只重投不打断其它进程                     |
 | `TerminalCleanupTests`                                       | 只有 `Ui.ExitAfterCleanup` 能调 `Environment.Exit`；它先回主屏再还标题；各强制退出点都走它             |
+| `WorkflowActionTests`                                        | 工作流里官方 action 不低于 node24 主版本；`ci.yml` 与 `release.yml` 的版本完全一致                     |
 | `DictionaryEncodingTests`                                    | 字典编码探测（非 UTF-8/UTF-8/BOM/截断尾字符）与真实密码可读性                                             |
 | `ResultsWriterTests`                                         | 结果文件密码行三态；保存询问按"已探测"而非"已加密"守卫                                               |
 | `EmbeddedSevenZipTests`                                      | 内嵌 `7z.dll` / 许可证存在性、提取落地尺寸、缓存复用、并发提取不互相踩踏                             |
@@ -1532,6 +1533,9 @@ CET 位**不在** `OptionalHeader.DllCharacteristics`，而在调试目录
 | --------- | --------------------------------------- | ----------------------------------------------- |
 | `CI`      | 推送 `master`、PR、手动                 | 上述全部，两种形态各留一份 artifact             |
 | `Release` | 推送 `v*` 或 `[0-9]*` tag、手动指定 tag | 上述全部 + 把 **AOT 产物**上传到 GitHub Release |
+
+**官方 action 一律用跑 Node.js 24 的主版本**（`checkout` v7、`setup-dotnet` v6、`cache` v6、`upload-artifact` v7）。
+node20 运行时已进入退役流程，落到旧主版本上会先收到弃用告警、之后被强制切换运行时；这一天到来时源码一行没改，流水线却可能挂。这四个版本都要求 runner ≥ `2.327.1`，GitHub 托管 runner 早已满足，自托管 runner 升级前需先确认。界线与「两边必须一致」由 `WorkflowActionTests` 守着——`ci.yml` 与 `release.yml` 混用版本时，「CI 验过的」就不再等于「发布出去的」，与构建工具版本是同一条理由。
 
 发布新版本只需打 tag（版本号由 tag 注入，不需要改源码）：
 

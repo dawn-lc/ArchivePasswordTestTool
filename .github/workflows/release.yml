@@ -29,6 +29,10 @@ env:
 permissions:
   contents: write
 
+# 官方 action 统一用跑 Node.js 24 的主版本（node20 运行时已进入退役流程），
+# 与 ci.yml 保持一致。这些版本要求 runner >= 2.327.1，
+# GitHub 托管的 windows-latest 已远超该版本；自托管 runner 升级前需先确认。
+
 jobs:
   release:
     name: Publish GitHub Release
@@ -37,13 +41,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
           cache: true
@@ -78,7 +82,7 @@ jobs:
       # 不缓存的话每个 job 都要重新下载 7zr.exe + 7-Zip 安装包 + UPX 发行包，
       # 网络抖动就直接变成一次发布失败（本仓库碰过多次间歇性 TLS 断连）。
       - name: Cache build tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             tools/upx
@@ -97,7 +101,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: '**/TestResults/*.trx'
@@ -107,7 +111,7 @@ jobs:
       # 发布资产 = AOT 产物（单文件原生 PE，UPX 压缩后约 4.2 MB）。
       # 只作为 workflow artifact 留档，同时供下面 Create Release 取用。
       - name: Upload AOT binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ArchivePasswordTestTool-win-x64-aot
           path: dist/aot/ArchivePasswordTestTool.exe

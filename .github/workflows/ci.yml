@@ -31,6 +31,10 @@ env:
 permissions:
   contents: read
 
+# 官方 action 统一用跑 Node.js 24 的主版本（node20 运行时已进入退役流程）。
+# 这四个版本都要求 runner >= 2.327.1，GitHub 托管的 windows-latest 已远超该版本；
+# 自托管 runner 升级前需先确认 runner 版本。
+
 jobs:
   verify:
     name: Build, test and verify published binary
@@ -39,11 +43,11 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 项目未启用 packages.lock.json，以 csproj 作为缓存 key（依赖版本变更即失效）
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
           cache: true
@@ -54,7 +58,7 @@ jobs:
       # 网络抖动就直接变成一次构建失败（本仓库碰过多次间歇性 TLS 断连）。
       # key 里带版本：升级版本时自然失效，不会拿到旧版本的缓存。
       - name: Cache build tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             tools/upx
@@ -71,7 +75,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: '**/TestResults/*.trx'
@@ -79,7 +83,7 @@ jobs:
           retention-days: 7
 
       - name: Upload published binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ArchivePasswordTestTool-win-x64
           path: ArchivePasswordTestTool/bin/Release/net10.0/win-x64/publish/ArchivePasswordTestTool.exe
@@ -89,7 +93,7 @@ jobs:
       # AOT 是**对外发布形态**（见 release.yml），因此在 CI 里必须有独立产物留档，
       # 否则「AOT 能构建并通过验收」这句结论无法复核。
       - name: Upload AOT binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ArchivePasswordTestTool-win-x64-aot
           path: dist/aot/ArchivePasswordTestTool.exe
